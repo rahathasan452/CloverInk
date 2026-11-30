@@ -2,6 +2,7 @@ import { App, Modal, TFile } from 'obsidian';
 import type CloverInkPlugin from '../main';
 import { createEmptyDocument } from '../types';
 import { CloverCanvasEditor } from './CloverCanvasEditor';
+import { UnsavedChangesModal } from './UnsavedChangesModal';
 
 export class CloverInkModal extends Modal {
   private plugin: CloverInkPlugin;
@@ -19,6 +20,25 @@ export class CloverInkModal extends Modal {
     this.plugin = plugin;
     this.targetFile = targetFile;
     this.sourceNotePath = sourceNotePath;
+  }
+
+  private requestClose(): void {
+    if (this.editor?.isDirty()) {
+      new UnsavedChangesModal({
+        app: this.app,
+        onSaveAndClose: async () => {
+          await this.editor?.saveNow();
+          if (!this.editor?.isDirty()) {
+            this.close();
+          }
+        },
+        onDiscard: () => {
+          this.close();
+        },
+      }).open();
+      return;
+    }
+    this.close();
   }
 
   async onOpen(): Promise<void> {
@@ -42,7 +62,7 @@ export class CloverInkModal extends Modal {
           this.targetFile = savedFile;
         },
         onCloseRequest: () => {
-          this.close();
+          this.requestClose();
         },
       });
     } else {
@@ -68,7 +88,7 @@ export class CloverInkModal extends Modal {
           this.targetFile = savedFile;
         },
         onCloseRequest: () => {
-          this.close();
+          this.requestClose();
         },
       });
     }

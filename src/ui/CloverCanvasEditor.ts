@@ -110,7 +110,9 @@ export class CloverCanvasEditor {
   private strokeSize = 4;
   private eraserRadius = 14;
   private penOnlyMode: boolean;
+  private userToggledPalmMode = false;
   private activePresetId: string | null = null;
+  private hoverDocPos: { x: number; y: number } | null = null;
 
   // Viewport transform
   private scale = 1;
@@ -126,6 +128,9 @@ export class CloverCanvasEditor {
   private selectionBarEl!: HTMLElement;
   private cropBarEl!: HTMLElement;
   private snapHintEl!: HTMLElement;
+  private hudEl!: HTMLElement;
+  private hudZoomBtn!: HTMLButtonElement;
+  private hudModeBadge!: HTMLElement;
   private inlineOverlayEl: HTMLElement | null = null;
   private undoBtn!: HTMLButtonElement;
   private redoBtn!: HTMLButtonElement;
@@ -306,10 +311,18 @@ export class CloverCanvasEditor {
     }
 
     this.toolbarEl = this.rootEl.createDiv({ cls: 'cloverink-toolbar' });
-    this.canvasWrapEl = this.rootEl.createDiv({ cls: 'cloverink-canvas-wrap' });
+    this.canvasWrapEl = this.rootEl.createDiv({
+      cls: 'cloverink-canvas-wrap',
+      attr: {
+        tabindex: '0',
+        role: 'application',
+        'aria-label': 'CloverInk drawing canvas',
+      },
+    });
 
     this.canvas = this.canvasWrapEl.createEl('canvas', { cls: 'cloverink-canvas' });
     this.syncCanvasTouchAction();
+    this.syncCanvasCursor();
 
     const ctx = this.canvas.getContext('2d');
     if (!ctx) {
@@ -327,6 +340,7 @@ export class CloverCanvasEditor {
     this.snapHintEl = this.canvasWrapEl.createDiv({
       cls: 'cloverink-snap-hint is-hidden',
     });
+    this.hudEl = this.canvasWrapEl.createDiv({ cls: 'cloverink-hud' });
 
     if (this.inlineMode) {
       this.buildInlineResizeHandle();
@@ -335,9 +349,85 @@ export class CloverCanvasEditor {
     this.buildToolbar();
     this.buildSelectionBar();
     this.buildCropBar();
+    this.buildHud();
     this.updateUndoRedoButtons();
     this.updateToolButtonStates();
     this.updatePresetButtonStates();
+    this.updateHud();
+  }
+
+  private buildHud(): void {
+    const hud = this.hudEl;
+    hud.empty();
+
+    const zoomOutBtn = hud.createEl('button', {
+      text: '−',
+      cls: 'cloverink-hud-btn',
+      attr: { type: 'button', title: 'Zoom out (-)', 'aria-label': 'Zoom out' },
+    });
+    zoomOutBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.zoomByCenter(0.85);
+    });
+
+    this.hudZoomBtn = hud.createEl('button', {
+      text: '100%',
+      cls: 'cloverink-hud-btn cloverink-hud-zoom-label',
+      attr: { type: 'button', title: 'Fit to view (0)', 'aria-label': 'Fit to view' },
+    });
+    this.hudZoomBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.fitToView();
+    });
+
+    const zoomInBtn = hud.createEl('button', {
+      text: '+',
+      cls: 'cloverink-hud-btn',
+      attr: { type: 'button', title: 'Zoom in (+)', 'aria-label': 'Zoom in' },
+    });
+    zoomInBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.zoomByCenter(1.18);
+    });
+
+    this.hudModeBadge = hud.createSpan({ cls: 'cloverink-hud-mode' });
+  }
+
+  private zoomByCenter(factor: number): void {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    this.zoomAt(rect.width / 2, rect.height / 2, factor);
+  }
+
+  private updateHud(): void {
+    if (this.hudZoomBtn) {
+      this.hudZoomBtn.setText(`${Math.round(this.scale * 100)}%`);
+    }
+    if (this.hudModeBadge) {
+      this.hudModeBadge.setText(this.penOnlyMode ? 'Stylus only' : 'Touch + pen');
+    }
+  }
+
+  private syncCanvasCursor(): void {
+    if (!this.canvas) return;
+    this.canvas.removeClass(
+      'cloverink-cursor-grab',
+      'cloverink-cursor-grabbing',
+      'cloverink-cursor-select',
+      'cloverink-cursor-text',
+      'cloverink-cursor-eraser'
+    );
+    if (this.isMousePanning || this.spacePressed) {
+      this.canvas.addClass('cloverink-cursor-grabbing');
+    } else if (this.activeTool === 'pan') {
+      this.canvas.addClass('cloverink-cursor-grab');
+    } else if (this.activeTool === 'lasso') {
+      this.canvas.addClass('cloverink-cursor-select');
+    } else if (this.activeTool === 'text') {
+      this.canvas.addClass('cloverink-cursor-text');
+    } else if (this.activeTool === 'eraser') {
+      this.canvas.addClass('cloverink-cursor-eraser');
+    }
   }
 
   private syncCanvasTouchAction(): void {
@@ -599,9 +689,11 @@ export class CloverCanvasEditor {
       'pen-line',
       'Palm rejection: stylus only',
       () => {
+        this.userToggledPalmMode = true;
         this.penOnlyMode = !this.penOnlyMode;
         this.updatePalmButton();
         this.syncCanvasTouchAction();
+        this.updateHud();
         new Notice(
           this.penOnlyMode
             ? 'Stylus-only mode on (fingers pan and zoom)'
@@ -764,6 +856,7 @@ export class CloverCanvasEditor {
 
   private updatePalmButton(): void {
     this.palmBtn.toggleClass('is-active', this.penOnlyMode);
+    this.palmBtn.setAttribute('aria-pressed', String(this.penOnlyMode));
     this.palmBtn.setAttribute(
       'title',
       this.penOnlyMode
@@ -775,6 +868,7 @@ export class CloverCanvasEditor {
   private updateThemeButton(): void {
     if (!this.themeBtn) return;
     this.themeBtn.toggleClass('is-active', this.doc.adaptToTheme);
+    this.themeBtn.setAttribute('aria-pressed', String(this.doc.adaptToTheme));
     this.themeBtn.setAttribute(
       'title',
       this.doc.adaptToTheme
@@ -795,6 +889,7 @@ export class CloverCanvasEditor {
     }
     this.updateCropBar();
     this.updateToolButtonStates();
+    this.syncCanvasCursor();
     this.requestRender();
   }
 
@@ -806,13 +901,17 @@ export class CloverCanvasEditor {
           this.activeTool === 'line' ||
           this.activeTool === 'rect' ||
           this.activeTool === 'ellipse');
-      btn.toggleClass('is-active', key === this.activeTool || isShapeTool);
+      const active = key === this.activeTool || isShapeTool;
+      btn.toggleClass('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
     }
   }
 
   private updatePresetButtonStates(): void {
     for (const [id, btn] of this.presetButtons.entries()) {
-      btn.toggleClass('is-active', id === this.activePresetId);
+      const active = id === this.activePresetId;
+      btn.toggleClass('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
     }
   }
 
@@ -892,13 +991,23 @@ export class CloverCanvasEditor {
         this.closePopover();
       });
     }
-    el.createDiv({ text: `Size: ${this.eraserRadius}px`, cls: 'cloverink-pop-sub' });
+    const eraserSizeLabel = el.createDiv({
+      text: `Size: ${this.eraserRadius}px`,
+      cls: 'cloverink-pop-sub',
+    });
     const slider = el.createEl('input', {
       type: 'range',
-      attr: { min: '6', max: '40', step: '2', value: String(this.eraserRadius) },
+      attr: {
+        min: '6',
+        max: '40',
+        step: '2',
+        value: String(this.eraserRadius),
+        'aria-label': 'Eraser size',
+      },
     });
     slider.addEventListener('input', () => {
       this.eraserRadius = Number(slider.value);
+      eraserSizeLabel.setText(`Size: ${this.eraserRadius}px`);
     });
   }
 
@@ -945,6 +1054,7 @@ export class CloverCanvasEditor {
   }
 
   private renderTemplatePopover(el: HTMLElement): void {
+    el.empty();
     el.createDiv({ text: 'Paper template', cls: 'cloverink-pop-title' });
     const row = el.createDiv({ cls: 'cloverink-pop-row' });
     const templates: { id: PaperTemplate; label: string }[] = [
@@ -966,16 +1076,13 @@ export class CloverCanvasEditor {
       });
     }
 
-    const exportWrap = el.createDiv({ cls: 'cloverink-pop-check' });
-    const cb = exportWrap.createEl('input', {
+    const exportLabel = el.createEl('label', { cls: 'cloverink-pop-check' });
+    const cb = exportLabel.createEl('input', {
       type: 'checkbox',
-      attr: { id: 'cloverink-export-tpl' },
+      attr: { 'aria-label': 'Include template in saved SVG' },
     });
     cb.checked = Boolean(this.doc.exportTemplate);
-    exportWrap.createEl('label', {
-      text: 'Include template in saved SVG',
-      attr: { for: 'cloverink-export-tpl' },
-    });
+    exportLabel.createSpan({ text: 'Include template in saved SVG' });
     cb.addEventListener('change', () => {
       this.commitDocumentChange({ ...this.doc, exportTemplate: cb.checked });
     });
@@ -1118,6 +1225,7 @@ export class CloverCanvasEditor {
       type: 'color',
       value: this.getActiveColor(),
       cls: 'cloverink-swatch-picker',
+      attr: { 'aria-label': 'Custom color picker' },
     });
     custom.addEventListener('input', () => {
       if (isHl) {
@@ -1134,7 +1242,13 @@ export class CloverCanvasEditor {
     });
     const slider = el.createEl('input', {
       type: 'range',
-      attr: { min: '1', max: '24', step: '1', value: String(this.strokeSize) },
+      attr: {
+        min: '1',
+        max: '24',
+        step: '1',
+        value: String(this.strokeSize),
+        'aria-label': 'Stroke size',
+      },
     });
     slider.addEventListener('input', () => {
       this.strokeSize = Number(slider.value);
@@ -1181,6 +1295,7 @@ export class CloverCanvasEditor {
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('pointercancel', this.onPointerCancel);
+    this.canvas.addEventListener('pointerleave', this.onPointerLeave);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -1189,35 +1304,59 @@ export class CloverCanvasEditor {
     window.addEventListener('keyup', this.onKeyUp);
   }
 
+  private onPointerLeave = (): void => {
+    if (this.hoverDocPos) {
+      this.hoverDocPos = null;
+      if (this.activeTool === 'eraser') {
+        this.requestRender();
+      }
+    }
+  };
+
   private onRootClick = (e: MouseEvent): void => {
-    const target = e.target as HTMLElement | null;
+    const target = e.target as Node | null;
     if (target && !this.popoverEl.contains(target) && !this.toolbarEl.contains(target)) {
       this.closePopover();
     }
   };
 
+  private isEditorActiveForShortcuts(): boolean {
+    if (this.destroyed || !this.rootEl.isConnected) return false;
+    const rect = this.rootEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    if (this.rootEl.contains(document.activeElement)) return true;
+    if (this.inlineMode) return false;
+    return Boolean(
+      this.rootEl.closest('.modal-container') ||
+        this.rootEl.closest('.workspace-leaf.mod-active')
+    );
+  }
+
   private onKeyDown = (e: KeyboardEvent): void => {
-    if (this.destroyed) return;
-    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (!this.isEditorActiveForShortcuts()) return;
+    const tag = (e.target as { tagName?: string } | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
-    if (e.code === 'Space') {
+    if (e.code === 'Space' && !this.spacePressed) {
       this.spacePressed = true;
+      this.syncCanvasCursor();
     }
 
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && e.key.toLowerCase() === 'z') {
+    const key = e.key.toLowerCase();
+
+    if (mod && key === 'z') {
       e.preventDefault();
       if (e.shiftKey) this.redo();
       else this.undo();
       return;
     }
-    if (mod && e.key.toLowerCase() === 'y') {
+    if (mod && key === 'y') {
       e.preventDefault();
       this.redo();
       return;
     }
-    if (mod && e.key.toLowerCase() === 's') {
+    if (mod && key === 's') {
       e.preventDefault();
       void this.handleDefaultSave(false);
       return;
@@ -1234,12 +1373,38 @@ export class CloverCanvasEditor {
         this.updateSelectionBar();
         this.requestRender();
       }
+      return;
+    }
+
+    if (mod || e.altKey) return;
+
+    if (key === 'p') {
+      this.setActiveTool('pen');
+    } else if (key === 'h') {
+      this.setActiveTool('highlighter');
+    } else if (key === 'e') {
+      this.setActiveTool('eraser');
+    } else if (key === 'l') {
+      this.setActiveTool('lasso');
+    } else if (key === 't' && !this.inlineMode) {
+      this.setActiveTool('text');
+    } else if (key === 'b' && !this.inlineMode) {
+      this.setActiveTool('badge');
+    } else if (key === 'c' && this.doc.kind === 'image-annotation' && !this.inlineMode) {
+      this.setActiveTool('crop');
+    } else if (key === '0') {
+      this.fitToView();
+    } else if (e.key === '+' || e.key === '=') {
+      this.zoomByCenter(1.18);
+    } else if (e.key === '-') {
+      this.zoomByCenter(0.85);
     }
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
     if (e.code === 'Space') {
       this.spacePressed = false;
+      this.syncCanvasCursor();
     }
   };
 
@@ -1266,6 +1431,7 @@ export class CloverCanvasEditor {
     this.scale = Math.max(0.15, Math.min(3, Math.min(scaleX, scaleY)));
     this.offsetX = (rect.width - docSize.width * this.scale) / 2;
     this.offsetY = (rect.height - docSize.height * this.scale) / 2;
+    this.updateHud();
     this.requestRender();
   }
 
@@ -1302,6 +1468,7 @@ export class CloverCanvasEditor {
     this.offsetX = screenX - (screenX - this.offsetX) * ratio;
     this.offsetY = screenY - (screenY - this.offsetY) * ratio;
     this.scale = nextScale;
+    this.updateHud();
     this.requestRender();
   }
 
@@ -1360,6 +1527,15 @@ export class CloverCanvasEditor {
   private onPointerDown = (e: PointerEvent): void => {
     this.closePopover();
 
+    // Auto-enable Stylus-Only palm rejection the first time a real stylus touches the canvas
+    if (e.pointerType === 'pen' && !this.penOnlyMode && !this.userToggledPalmMode) {
+      this.penOnlyMode = true;
+      this.updatePalmButton();
+      this.syncCanvasTouchAction();
+      this.updateHud();
+      this.showSnapHint('Stylus detected: palm rejection on');
+    }
+
     // Multi-touch gesture tracking
     if (e.pointerType === 'touch') {
       this.activeTouches.set(e.pointerId, {
@@ -1399,6 +1575,7 @@ export class CloverCanvasEditor {
 
     if (e.button === 1 || this.spacePressed || this.activeTool === 'pan') {
       this.isMousePanning = true;
+      this.syncCanvasCursor();
       this.lastPanScreen = { x: e.clientX, y: e.clientY };
       this.canvas.setPointerCapture(e.pointerId);
       return;
@@ -1690,6 +1867,13 @@ export class CloverCanvasEditor {
       return;
     }
 
+    if (this.activeTool === 'eraser' && e.pointerType !== 'touch') {
+      this.hoverDocPos = this.screenToDoc(e.clientX, e.clientY);
+      if (this.activePointerId === null) {
+        this.requestRender();
+      }
+    }
+
     if (this.activePointerId !== e.pointerId) return;
 
     if (
@@ -1890,6 +2074,7 @@ export class CloverCanvasEditor {
 
     if (this.isMousePanning) {
       this.isMousePanning = false;
+      this.syncCanvasCursor();
       this.lastPanScreen = null;
       return;
     }
@@ -2333,6 +2518,19 @@ export class CloverCanvasEditor {
       viewportScale: this.scale,
     });
 
+    // Live eraser radius preview ring
+    if (this.activeTool === 'eraser' && this.hoverDocPos) {
+      const r = this.eraserRadius / Math.max(0.3, this.scale);
+      ctx.save();
+      ctx.strokeStyle = isDarkTheme ? 'rgba(248, 250, 252, 0.78)' : 'rgba(15, 23, 42, 0.72)';
+      ctx.lineWidth = 1.5 / Math.max(0.2, this.scale);
+      ctx.setLineDash([4 / Math.max(0.2, this.scale), 3 / Math.max(0.2, this.scale)]);
+      ctx.beginPath();
+      ctx.arc(this.hoverDocPos.x, this.hoverDocPos.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.restore();
   }
 
@@ -2556,6 +2754,7 @@ export class CloverCanvasEditor {
     this.canvas.removeEventListener('pointermove', this.onPointerMove);
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
     this.canvas.removeEventListener('pointercancel', this.onPointerCancel);
+    this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
     this.canvas.removeEventListener('wheel', this.onWheel);
     this.rootEl.removeEventListener('click', this.onRootClick);
     window.removeEventListener('keydown', this.onKeyDown);

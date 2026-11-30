@@ -34,8 +34,29 @@ export class ImageOverlayManager {
       }
     );
 
-    // Live Preview observer
-    this.observer = new MutationObserver(() => {
+    // Live Preview observer (only re-scan when new image embeds appear)
+    this.observer = new MutationObserver((mutations) => {
+      let needsScan = false;
+      for (const m of mutations) {
+        if (m.addedNodes.length === 0) continue;
+        for (const node of Array.from(m.addedNodes)) {
+          if (!node.instanceOf(HTMLElement)) continue;
+          if (node.closest('.cloverink-inline-host') || node.closest('.cloverink-img-actions')) {
+            continue;
+          }
+          if (
+            node.hasClass('image-embed') ||
+            node.tagName === 'IMG' ||
+            node.querySelector('.image-embed, img')
+          ) {
+            needsScan = true;
+            break;
+          }
+        }
+        if (needsScan) break;
+      }
+      if (!needsScan) return;
+
       if (this.scanTimer !== null) {
         window.clearTimeout(this.scanTimer);
       }
@@ -119,6 +140,7 @@ export class ImageOverlayManager {
       attr: {
         type: 'button',
         title: 'Draw inline in note',
+        'aria-label': 'Draw inline in note',
       },
     });
     setIcon(inlineBtn, 'pen-tool');
@@ -133,11 +155,16 @@ export class ImageOverlayManager {
       );
     });
 
+    const expandTitle =
+      file.extension.toLowerCase() === 'svg'
+        ? 'Edit in full editor'
+        : 'Annotate in full editor';
     const expandBtn = actions.createEl('button', {
       cls: 'cloverink-img-btn',
       attr: {
         type: 'button',
-        title: file.extension.toLowerCase() === 'svg' ? 'Edit in full editor' : 'Annotate in full editor',
+        title: expandTitle,
+        'aria-label': expandTitle,
       },
     });
     setIcon(expandBtn, 'maximize-2');
@@ -186,6 +213,10 @@ export class ImageOverlayManager {
       onSaveSettings: () => this.plugin.saveSettings(),
       onSaved: (savedFile) => {
         currentFile = savedFile;
+        const session = this.activeInline.get(embedEl);
+        if (session) {
+          session.file = savedFile;
+        }
         this.invalidateCache(savedFile.path);
       },
       onExpandToFullEditor: () => {

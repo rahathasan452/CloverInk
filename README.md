@@ -1,73 +1,89 @@
-# CloverInk for Obsidian
+# CloverInk
 
-**CloverInk** is a lightweight, stylus-first image annotation and handwritten note plugin for Obsidian across **PC, Tablet, and Mobile** (`isDesktopOnly: false`).
+**CloverInk** is a lightweight, stylus-first image annotation and handwritten note editor for **PC, tablet, and mobile**. Annotate screenshots or photos non-destructively (with editable strokes you can erase or adjust later), or write handwritten notes that embed cleanly as standard Markdown images.
 
-## Key Features
+---
 
-- **Stylus-First Vector Ink Engine:** Smooth 60–120Hz pen input (`perfect-freehand` + Pointer Events coalescing), Fountain Ink, Ballpoint, Pencil, and Multiply Highlighter.
-- **Pinned Favorite Pen Slots:** 4 one-tap customizable pen/highlighter presets right on the toolbar.
-- **Mobile & Tablet Ergonomics:**
-  - **Stylus-Only Palm Rejection toggle:** Pen draws while 1-finger pans (or scrolls the note in inline mode) and 2-finger pinch-zooms.
-  - **Touch Gestures:** 2-finger tap = Undo, 3-finger tap = Redo.
-  - **Hardware Eraser support:** Tail/barrel eraser button switches to eraser automatically.
-- **Draw & Hold Smart Shape Snap:** Pause briefly at the end of a stroke to snap rough lines, arrows, rectangles, or circles into crisp vector shapes.
-- **Rename-Safe & Uninstall-Safe Inline Canvas:** Draw directly inside your Markdown note over any embedded `![[...svg]]` or image using the **Draw** button or `"Insert inline handwritten canvas"` command — backed by standard Markdown image embeds so nothing breaks if you rename files or disable the plugin.
-- **Paper Templates & Auto-Expanding Pages:** Blank, Dot Grid, Square Grid, Lined, and Cornell Notes templates (optionally included in exported SVGs) with automatic page expansion as you write.
-- **Handwriting OCR & Vault-Wide Search:**
-  - Transcribe handwritten notes or annotated images on demand (or opt-in on save) using **Google Gemini Vision**, **OpenAI-compatible / OpenRouter / local Ollama**, or **Manual offline transcript** mode.
-  - Saves extracted text inside document metadata AND writes a hidden `%% cloverink-ocr-start ... %%` comment beneath your Markdown embed so Obsidian's built-in search indexes every handwritten word while keeping Reading View clean.
-- **Erasable & Re-Editable Later:**
-  - **Handwritten Notes (`.svg`):** Standard Markdown embeds (`![[...svg]]`) with full vector JSON embedded in `<metadata id="cloverink-data">` and optional **Auto Dark/Light Mode** ink adaptation.
-  - **Annotated Images (`.png`):** Non-destructive **Annotated Copy** (keeps original untouched), **Smart Overwrite** (backs up original to `.cloverink/originals/` so strokes stay erasable, with one-click **Restore original image** and orphaned backup cleanup), and **Permanent Bake** (destructive flatten & metadata strip for true redaction).
-- **Rich Annotation & Direct Editing Tools:**
-  - **Dual Eraser:** Partial/Precision Vector Eraser (splits strokes into editable segments) + Whole-Stroke Eraser.
-  - **Direct Editing & Lasso:** Drag objects directly, drag arrow/line endpoints, resize boxes/redactions, double-tap text labels or numbered badges to edit in place, or lasso-select to move, scale, recolor, and duplicate.
-  - **Callouts & Transforms:** Arrows, Lines, Rectangles, Ellipses, Step Badges, Text Labels, Blur/Pixelate/Solid Redaction, Non-Destructive Crop, Rotate ±90°, Flip H/V, and **Expandable Canvas Margins**.
+## Features
 
-## Network Use and Privacy Disclosure
+### Stylus-First Ink & Paper
+- **Smooth Vector Ink:** Fountain ink, ballpoint, pencil, and multiply highlighter with 60–120Hz pen input and optional pressure/tilt sensitivity.
+- **4 Pinned Favorite Pen Slots:** Keep your go-to colors and nibs one tap away on the toolbar, and customize them anytime via **Update pinned preset slot**.
+- **Smart Auto-Stylus Palm Rejection:** Touch drawing works out of the box on phones and tablets. As soon as a stylus touches the canvas, CloverInk automatically enables **Stylus-only mode** (fingers pan/scroll/zoom without leaving stray marks) — or toggle it manually anytime.
+- **Draw & Hold Smart Shape Snap:** Pause briefly at the end of a pen stroke to snap rough lines, arrows, rectangles, or circles into clean vector shapes.
+- **Paper Templates & Auto-Expanding Pages:** Choose Blank, Dot Grid, Square Grid, Lined, or Cornell Notes templates (optionally embedded in saved SVGs), with pages that automatically grow as you write near the edges.
+- **Auto Dark & Light Mode Adaptation:** Handwritten SVG notes automatically stay readable when switching between Light and Dark themes.
 
-CloverInk works **100% offline by default**. No network requests are ever made unless you explicitly configure an OCR provider and either press the **Recognize handwriting (OCR)** button or enable the opt-in **Automatically run OCR on save** setting:
+### Re-Editable Image Annotations
+- **Three Save Modes:**
+  - **Annotated Copy (Non-Destructive Default):** Keeps your original image untouched and creates an annotated `.png` copy with embedded editable strokes.
+  - **Smart Overwrite:** Backs up the clean original inside `.cloverink/originals/` and embeds editable strokes into the image so you can still erase, move, or **Restore original image** later.
+  - **Permanent Bake (Destructive):** Flattens all edits and redactions directly onto the image with zero metadata or backup — ideal for permanent redaction.
+- **Annotation Callouts:** Arrows, lines, rectangles, ellipses, auto-incrementing numbered step badges (`1, 2, 3`), text labels (with optional pill background), blur / pixelate / solid redaction boxes, non-destructive crop, rotate ±90°, flip H/V, and **expandable canvas margins** to write notes beside or below any image.
 
-- **Google Gemini Vision:** Sends the rendered PNG of the active canvas to `https://generativelanguage.googleapis.com` using your own API key.
-- **OpenAI-compatible / OpenRouter / Local Ollama:** Sends the rendered PNG to the endpoint URL you specify in settings (use `http://localhost:11434/v1/chat/completions` with a vision model like `llava` or `qwen2.5vl` for fully local offline OCR).
-- **Manual mode:** Never makes any network requests; lets you type or paste searchable transcripts stored locally in SVG/PNG metadata and Markdown comments.
+### Erasable & Direct Object Editing
+- **Dual Eraser:** **Partial (split)** vector eraser cuts through strokes while leaving remaining segments editable, plus a **Whole stroke** eraser and live eraser radius preview ring.
+- **Direct Editing & Lasso:** Tap any object to select and move it, drag line/arrow endpoints directly, resize boxes/redactions from any corner, double-tap text labels or numbered badges to edit them in place, or circle multiple strokes with the Lasso tool to move, scale, recolor, or duplicate.
 
-## Installation (Manual / Local Development)
+### Rename-Safe & Uninstall-Safe Inline Drawing
+- Draw directly inside your Markdown note over any embedded `![[...svg]]` or image using the **Draw** button or **Insert inline handwritten canvas** command.
+- Every inline canvas is backed by a standard Markdown image embed (`![[...svg]]`), so renaming files updates links automatically and disabling CloverInk still leaves every drawing visible as a normal image.
 
-1. Run `npm install && npm run build`.
-2. Copy `main.js`, `manifest.json`, and `styles.css` into `<YourVault>/.obsidian/plugins/cloverink/`.
+### Handwriting OCR & Vault Search
+- Transcribe handwritten notes or annotated images on demand (or opt-in on save) using **Google Gemini Vision**, **OpenAI-compatible / OpenRouter / Local Ollama**, or **Manual offline transcript** mode.
+- Recognized text is saved inside the file metadata and optionally written into a hidden `%% cloverink-ocr ... %%` comment beneath the embed so Obsidian's global search finds handwritten words while Reading View stays clean.
+
+---
+
+## Installation
+
+### From Community Plugins (Recommended)
+1. Open **Settings → Community plugins → Browse**.
+2. Search for **CloverInk**, click **Install**, and then **Enable**.
+
+### Manual Installation from Release Assets
+1. Download `main.js`, `manifest.json`, and `styles.css` from the latest GitHub Release.
+2. Place them inside `<YourVault>/.obsidian/plugins/cloverink/`.
 3. Reload Obsidian and enable **CloverInk** under **Settings → Community plugins**.
 
-## Publishing to the Obsidian Community Store
+---
 
-1. Ensure your GitHub release tag (e.g. `1.0.0`, no `v` prefix) matches `version` in `manifest.json` and contains `main.js`, `manifest.json`, and `styles.css`.
-2. Go to [community.obsidian.md](https://community.obsidian.md), sign in with your Obsidian account, link your GitHub account, and submit the repository.
+## Quick Start Guide
 
-## How to Publish Future Updates
+1. **Create a Handwritten Note:** Click the **CloverInk** pen icon in the left ribbon, or run **CloverInk: New handwritten note** / **CloverInk: Insert inline handwritten canvas** from the Command Palette.
+2. **Annotate an Image:** Hover or tap any image in a note and click **Draw** (inline) or the **Expand** icon (workspace tab or modal), or right-click an image in the File Explorer and select **Annotate in CloverInk**.
+3. **Choose How to Save an Annotated Image:** Click **Save** to use your default save mode, or click the arrow next to **Save** for **Annotated copy**, **Smart overwrite**, **Permanent bake**, or **Restore original image**.
+4. **Search Handwritten Notes (OCR):** Open **CloverInk** settings under **Handwriting OCR** to choose a provider (or stay in **Manual** offline mode), then click the **Recognize handwriting (OCR)** icon on the toolbar or run **Run handwriting OCR on active image or note**.
 
-Once CloverInk is listed in the Obsidian Community Store, Obsidian users automatically receive updates whenever you publish a new GitHub Release whose tag matches `manifest.json`:
+---
 
-1. Make your code changes and run tests + build:
-   ```bash
-   npm run test
-   npm run build
-   ```
-2. Bump the version (`.npmrc` has `tag-version-prefix=""` so tags have **no `v` prefix**, matching Obsidian's requirement, and `version-bump.mjs` syncs `manifest.json` and `versions.json` automatically):
-   ```bash
-   npm version patch   # or minor / major
-   ```
-3. Push the commit and tag to GitHub:
-   ```bash
-   git push CloverInk main --follow-tags
-   ```
-4. `.github/workflows/release.yml` automatically tests, builds, generates artifact attestations, and publishes the new GitHub Release with `main.js`, `manifest.json`, and `styles.css`. You do **not** need to re-submit to `community.obsidian.md` for updates.
+## Touch Gestures & Shortcuts
 
-## Keyboard Shortcuts (Inside Editor)
+### Touch & Stylus Gestures
+- **2-finger tap:** Undo
+- **3-finger tap:** Redo
+- **2-finger pinch / drag:** Zoom and pan
+- **1-finger drag (in Stylus-only mode):** Pan full canvas (or scroll Markdown note in inline mode)
+- **Stylus eraser tail / button:** Automatically erases while held
 
+### Keyboard Shortcuts
 - `Ctrl/Cmd + Z`: Undo
 - `Ctrl/Cmd + Shift + Z` or `Ctrl/Cmd + Y`: Redo
 - `Ctrl/Cmd + S`: Save
-- `Space + Drag` / Middle-Mouse: Pan canvas
-- `Ctrl/Cmd + Wheel`: Zoom to cursor
-- `Delete` / `Backspace`: Delete selected elements
-- `Escape`: Clear selection / close popover
+- `P` / `H` / `E` / `L`: Pen / Highlighter / Eraser / Select & Lasso
+- `T` / `B` / `C`: Text / Step Badge / Crop (images)
+- `0` / `+` / `-`: Fit to view / Zoom in / Zoom out
+- `Space + Drag` or Middle-Mouse: Pan canvas
+- `Ctrl/Cmd + Scroll Wheel`: Zoom to cursor
+- `Delete` / `Backspace`: Delete selected items
+- `Escape`: Clear selection or close popover
+
+---
+
+## Network Use and Privacy Disclosure
+
+CloverInk works **100% offline by default**. No data leaves your device unless you explicitly run **Handwriting OCR** with a remote provider (or opt in to **Automatically run OCR on save**):
+
+- **Google Gemini Vision:** Sends a rendered PNG of the active canvas to `https://generativelanguage.googleapis.com` using the API key you enter in settings.
+- **OpenAI-compatible / OpenRouter / Local Ollama:** Sends a rendered PNG to the endpoint URL you configure (point to `http://localhost:11434/v1/chat/completions` with a local vision model for fully offline OCR).
+- **Manual mode:** Makes zero network requests; transcripts are typed or pasted locally and stored only in your vault files.

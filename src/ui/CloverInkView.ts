@@ -2,6 +2,7 @@ import { ItemView, TFile, ViewStateResult, WorkspaceLeaf } from 'obsidian';
 import type CloverInkPlugin from '../main';
 import { createEmptyDocument } from '../types';
 import { CloverCanvasEditor } from './CloverCanvasEditor';
+import { UnsavedChangesModal } from './UnsavedChangesModal';
 
 export const VIEW_TYPE_CLOVERINK = 'cloverink-editor-view';
 
@@ -17,6 +18,9 @@ export class CloverInkView extends ItemView {
   private filePath?: string;
   private sourceNotePath?: string;
   private kind: 'note' | 'image-annotation' = 'note';
+  private mountSeq = 0;
+  private hasMountedFromState = false;
+  private dirty = false;
 
   constructor(leaf: WorkspaceLeaf, plugin: CloverInkPlugin) {
     super(leaf);
@@ -28,11 +32,12 @@ export class CloverInkView extends ItemView {
   }
 
   getDisplayText(): string {
+    const prefix = this.dirty ? '• ' : '';
     if (this.filePath) {
       const name = this.filePath.split('/').pop() || this.filePath;
-      return `CloverInk: ${name}`;
+      return `${prefix}CloverInk: ${name}`;
     }
-    return 'CloverInk Note';
+    return `${prefix}CloverInk Note`;
   }
 
   getIcon(): string {
@@ -49,6 +54,7 @@ export class CloverInkView extends ItemView {
     this.filePath = state.filePath;
     this.sourceNotePath = state.sourceNotePath;
     this.kind = state.kind || (state.filePath ? 'image-annotation' : 'note');
+    this.hasMountedFromState = true;
     await super.setState(state, result);
     await this.mountEditor();
   }
@@ -63,12 +69,35 @@ export class CloverInkView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.contentEl.addClass('cloverink-view-container');
-    await this.mountEditor();
+    if (!this.hasMountedFromState && !this.editor) {
+      await this.mountEditor();
+    }
+  }
+
+  private requestClose(): void {
+    if (this.editor?.isDirty()) {
+      new UnsavedChangesModal({
+        app: this.app,
+        onSaveAndClose: async () => {
+          await this.editor?.saveNow();
+          if (!this.editor?.isDirty()) {
+            this.leaf.detach();
+          }
+        },
+        onDiscard: () => {
+          this.leaf.detach();
+        },
+      }).open();
+      return;
+    }
+    this.leaf.detach();
   }
 
   async mountEditor(): Promise<void> {
+    const seq = ++this.mountSeq;
     this.editor?.destroy();
     this.editor = null;
+    this.dirty = false;
 
     let file: TFile | null = null;
     if (this.filePath) {
@@ -77,6 +106,10 @@ export class CloverInkView extends ItemView {
 
     if (file) {
       const loaded = await this.plugin.storage.loadFromFile(file);
+      if (seq !== this.mountSeq) {
+        loaded.dispose();
+        return;
+      }
       this.kind = loaded.doc.kind;
       this.editor = new CloverCanvasEditor({
         app: this.app,
@@ -89,15 +122,21 @@ export class CloverInkView extends ItemView {
         storage: this.plugin.storage,
         disposeImage: loaded.dispose,
         onSaveSettings: () => this.plugin.saveSettings(),
+        onDirtyChange: (isDirty) => {
+          this.dirty = isDirty;
+          this.refreshTabHeader();
+        },
         onSaved: (savedFile) => {
           this.filePath = savedFile.path;
+          this.dirty = false;
           this.refreshTabHeader();
         },
         onCloseRequest: () => {
-          this.leaf.detach();
+          this.requestClose();
         },
       });
     } else {
+      if (seq !== this.mountSeq) return;
       const doc = createEmptyDocument(
         'note',
         1200,
@@ -116,12 +155,17 @@ export class CloverInkView extends ItemView {
         settings: this.plugin.settings,
         storage: this.plugin.storage,
         onSaveSettings: () => this.plugin.saveSettings(),
+        onDirtyChange: (isDirty) => {
+          this.dirty = isDirty;
+          this.refreshTabHeader();
+        },
         onSaved: (savedFile) => {
           this.filePath = savedFile.path;
+          this.dirty = false;
           this.refreshTabHeader();
         },
         onCloseRequest: () => {
-          this.leaf.detach();
+          this.requestClose();
         },
       });
     }
@@ -142,6 +186,7 @@ export class CloverInkView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.mountSeq++;
     this.editor?.destroy();
     this.editor = null;
   }

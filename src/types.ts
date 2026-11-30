@@ -185,7 +185,7 @@ export const DEFAULT_SETTINGS: CloverInkSettings = {
   saveLocationMode: 'obsidian-default',
   customSaveFolder: 'CloverInk',
   backupFolder: '.cloverink/originals',
-  defaultPenOnlyMode: true,
+  defaultPenOnlyMode: false,
   defaultAdaptToTheme: true,
   defaultPaperTemplate: 'dot-grid',
   defaultExportTemplate: false,
