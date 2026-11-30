@@ -1,0 +1,222 @@
+import { getStroke } from 'perfect-freehand';
+import {
+  getElementBounds,
+  getStrokeOptionsForPen,
+  getSvgPathFromStroke,
+} from '../engine/geometry';
+import {
+  BadgeElement,
+  CloverInkDocument,
+  RedactElement,
+  ShapeElement,
+  StrokeElement,
+  TextElement,
+} from '../types';
+
+function escapeXml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function escapeCdata(str: string): string {
+  return str.replace(/\]\]>/g, ']]]]><![CDATA[>');
+}
+
+function computeSvgViewBox(doc: CloverInkDocument): {
+  minX: number;
+  minY: number;
+  width: number;
+  height: number;
+} {
+  if (doc.elements.length === 0) {
+    return {
+      minX: 0,
+      minY: 0,
+      width: Math.max(200, doc.width),
+      height: Math.max(200, doc.height),
+    };
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const el of doc.elements) {
+    const b = getElementBounds(el);
+    if (b.minX < minX) minX = b.minX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.maxY > maxY) maxY = b.maxY;
+  }
+
+  const pad = 24;
+  minX = Math.floor(minX - pad);
+  minY = Math.floor(minY - pad);
+  const width = Math.max(120, Math.ceil(maxX + pad - minX));
+  const height = Math.max(120, Math.ceil(maxY + pad - minY));
+  return { minX, minY, width, height };
+}
+
+function renderStrokeSvg(el: StrokeElement): string {
+  const opts = getStrokeOptionsForPen(el.penType, el.size, el.simulatePressure);
+  const outline = getStroke(el.points, { ...opts, last: true });
+  const d = getSvgPathFromStroke(outline);
+  if (!d) return '';
+  const styleAttr =
+    el.penType === 'highlighter' ? ' style="mix-blend-mode:multiply"' : '';
+  return `<path d="${d}" fill="${escapeXml(el.color)}" fill-opacity="${el.opacity}"${styleAttr}/>`;
+}
+
+function renderShapeSvg(el: ShapeElement): string {
+  const stroke = escapeXml(el.color);
+  const fill = el.fillColor ? escapeXml(el.fillColor) : 'none';
+  const sw = el.strokeWidth;
+
+  if (el.shape === 'line') {
+    return `<line x1="${el.x1}" y1="${el.y1}" x2="${el.x2}" y2="${el.y2}" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round"/>`;
+  }
+
+  if (el.shape === 'arrow') {
+    const angle = Math.atan2(el.y2 - el.y1, el.x2 - el.x1);
+    const headLen = Math.max(12, sw * 3.5);
+    const ax1 = el.x2 - headLen * Math.cos(angle - Math.PI / 6);
+    const ay1 = el.y2 - headLen * Math.sin(angle - Math.PI / 6);
+    const ax2 = el.x2 - headLen * Math.cos(angle + Math.PI / 6);
+    const ay2 = el.y2 - headLen * Math.sin(angle + Math.PI / 6);
+    return (
+      `<g stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" fill="none">` +
+      `<line x1="${el.x1}" y1="${el.y1}" x2="${el.x2}" y2="${el.y2}"/>` +
+      `<polyline points="${ax1.toFixed(2)},${ay1.toFixed(2)} ${el.x2},${el.y2} ${ax2.toFixed(2)},${ay2.toFixed(2)}"/>` +
+      `</g>`
+    );
+  }
+
+  const x = Math.min(el.x1, el.x2);
+  const y = Math.min(el.y1, el.y2);
+  const w = Math.abs(el.x2 - el.x1);
+  const h = Math.abs(el.y2 - el.y1);
+
+  if (el.shape === 'rect') {
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" stroke="${stroke}" stroke-width="${sw}" fill="${fill}" rx="2"/>`;
+  }
+
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  return `<ellipse cx="${cx}" cy="${cy}" rx="${w / 2}" ry="${h / 2}" stroke="${stroke}" stroke-width="${sw}" fill="${fill}"/>`;
+}
+
+function renderBadgeSvg(el: BadgeElement): string {
+  const fontSize = Math.round(el.radius * 1.15);
+  return (
+    `<g>` +
+    `<circle cx="${el.x}" cy="${el.y}" r="${el.radius}" fill="${escapeXml(el.color)}"/>` +
+    `<text x="${el.x}" y="${el.y}" fill="${escapeXml(el.textColor)}" font-family="sans-serif" font-size="${fontSize}" font-weight="700" text-anchor="middle" dominant-baseline="central">${el.number}</text>` +
+    `</g>`
+  );
+}
+
+function renderTextSvg(el: TextElement): string {
+  const lines = el.text.split('\n');
+  const lineHeight = el.fontSize * 1.3;
+  const maxChars = Math.max(1, ...lines.map((l) => l.length));
+  const boxW = maxChars * el.fontSize * 0.62 + 16;
+  const boxH = lines.length * lineHeight + 10;
+
+  const parts: string[] = ['<g>'];
+  if (el.bgColor) {
+    parts.push(
+      `<rect x="${el.x - 6}" y="${el.y - 4}" width="${boxW.toFixed(1)}" height="${boxH.toFixed(1)}" rx="6" fill="${escapeXml(el.bgColor)}"/>`
+    );
+  }
+  parts.push(
+    `<text x="${el.x}" y="${el.y + el.fontSize}" fill="${escapeXml(el.color)}" font-family="sans-serif" font-size="${el.fontSize}">`
+  );
+  lines.forEach((line, i) => {
+    const dy = i === 0 ? 0 : lineHeight;
+    parts.push(`<tspan x="${el.x}" dy="${dy}">${escapeXml(line || ' ')}</tspan>`);
+  });
+  parts.push('</text></g>');
+  return parts.join('');
+}
+
+function renderRedactSvg(el: RedactElement): string {
+  const fill = el.mode === 'solid' ? el.color || '#111827' : 'rgba(100,116,139,0.5)';
+  return `<rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" fill="${escapeXml(fill)}" rx="2"/>`;
+}
+
+export function serializeDocumentToSvg(doc: CloverInkDocument): string {
+  const vb = computeSvgViewBox(doc);
+  const bg =
+    doc.backgroundColor && doc.backgroundColor !== 'transparent'
+      ? `<rect x="${vb.minX}" y="${vb.minY}" width="${vb.width}" height="${vb.height}" fill="${escapeXml(doc.backgroundColor)}"/>`
+      : '';
+
+  const bodyParts: string[] = [];
+  for (const el of doc.elements) {
+    switch (el.type) {
+      case 'stroke': {
+        const s = renderStrokeSvg(el);
+        if (s) bodyParts.push(s);
+        break;
+      }
+      case 'shape':
+        bodyParts.push(renderShapeSvg(el));
+        break;
+      case 'badge':
+        bodyParts.push(renderBadgeSvg(el));
+        break;
+      case 'text':
+        bodyParts.push(renderTextSvg(el));
+        break;
+      case 'redact':
+        bodyParts.push(renderRedactSvg(el));
+        break;
+    }
+  }
+
+  const metadataJson = escapeCdata(JSON.stringify(doc));
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb.minX} ${vb.minY} ${vb.width} ${vb.height}" width="${vb.width}" height="${vb.height}" data-cloverink="1" data-adaptive-theme="${doc.adaptToTheme ? '1' : '0'}">`,
+    `<metadata id="cloverink-data"><![CDATA[${metadataJson}]]></metadata>`,
+    bg,
+    ...bodyParts,
+    '</svg>',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function parseCloverDataFromSvg(svgText: string): CloverInkDocument | null {
+  const match = svgText.match(/<metadata[^>]*id=["']cloverink-data["'][^>]*>([\s\S]*?)<\/metadata>/i);
+  if (!match) return null;
+
+  let raw = match[1].trim();
+  if (raw.startsWith('<![CDATA[')) {
+    raw = raw.slice(9);
+    if (raw.endsWith(']]>')) {
+      raw = raw.slice(0, -3);
+    }
+    raw = raw.replace(/\]\]><!\[CDATA\[/g, '');
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as CloverInkDocument;
+    if (parsed && parsed.version === 1 && Array.isArray(parsed.elements)) {
+      return parsed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function isAdaptiveCloverSvg(svgText: string): boolean {
+  return /data-cloverink=["']1["']/.test(svgText) && /data-adaptive-theme=["']1["']/.test(svgText);
+}

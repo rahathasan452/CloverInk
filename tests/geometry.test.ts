@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest';
+import {
+  eraseStrokePartially,
+  recolorElement,
+  scaleElement,
+  selectElementsInLasso,
+  simplifyPoints,
+  translateElement,
+} from '../src/engine/geometry';
+import { HistoryManager } from '../src/engine/history';
+import { PointTuple, StrokeElement } from '../src/types';
+
+describe('geometry & history', () => {
+  it('simplifies collinear points while preserving pressure', () => {
+    const pts: PointTuple[] = [
+      [0, 0, 0.2],
+      [10, 0.1, 0.5],
+      [20, 0.05, 0.7],
+      [30, 0, 0.9],
+      [30, 40, 0.8],
+    ];
+    const simplified = simplifyPoints(pts, 0.5);
+    expect(simplified).toEqual([
+      [0, 0, 0.2],
+      [30, 0, 0.9],
+      [30, 40, 0.8],
+    ]);
+  });
+
+  it('splits a stroke into two editable segments with partial eraser', () => {
+    const stroke: StrokeElement = {
+      id: 'st-1',
+      type: 'stroke',
+      penType: 'ink',
+      color: '#111827',
+      size: 4,
+      opacity: 1,
+      simulatePressure: false,
+      points: [
+        [0, 0, 0.5],
+        [20, 0, 0.5],
+        [40, 0, 0.5],
+        [60, 0, 0.5],
+        [80, 0, 0.5],
+        [100, 0, 0.5],
+      ],
+    };
+
+    const result = eraseStrokePartially(
+      stroke,
+      [
+        [50, -10],
+        [50, 10],
+      ],
+      14
+    );
+
+    expect(result).toHaveLength(2);
+    expect(result[0].points.length).toBeGreaterThanOrEqual(2);
+    expect(result[1].points.length).toBeGreaterThanOrEqual(2);
+    expect(result[0].id).not.toBe(result[1].id);
+  });
+
+  it('selects, translates, scales, and recolors via lasso helpers', () => {
+    const stroke: StrokeElement = {
+      id: 'st-2',
+      type: 'stroke',
+      penType: 'ballpoint',
+      color: '#111827',
+      size: 4,
+      opacity: 1,
+      simulatePressure: true,
+      points: [
+        [50, 50, 0.5],
+        [70, 70, 0.5],
+      ],
+    };
+
+    const selected = selectElementsInLasso(
+      [stroke],
+      [
+        [30, 30],
+        [90, 30],
+        [90, 90],
+        [30, 90],
+      ]
+    );
+    expect(selected).toEqual(['st-2']);
+
+    const moved = translateElement(stroke, 10, -20) as StrokeElement;
+    expect(moved.points[0]).toEqual([60, 30, 0.5]);
+
+    const scaled = scaleElement(moved, 60, 30, 2, 2) as StrokeElement;
+    expect(scaled.points[1]).toEqual([100, 70, 0.5]);
+
+    const recolored = recolorElement(scaled, '#ef4444');
+    expect(recolored.type === 'stroke' ? recolored.color : '').toBe('#ef4444');
+  });
+
+  it('supports undo and redo history snapshots', () => {
+    const history = new HistoryManager({ count: 0 });
+    history.push({ count: 1 });
+    history.push({ count: 2 });
+
+    expect(history.canUndo()).toBe(true);
+    expect(history.undo()?.count).toBe(1);
+    expect(history.undo()?.count).toBe(0);
+    expect(history.undo()).toBeNull();
+    expect(history.canRedo()).toBe(true);
+    expect(history.redo()?.count).toBe(1);
+  });
+});

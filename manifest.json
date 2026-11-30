@@ -1,0 +1,9 @@
+{
+  "id": "cloverink",
+  "name": "CloverInk",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Stylus-first image annotation and handwritten note plugin for Obsidian across PC, tablet, and mobile.",
+  "author": "CloverInk",
+  "isDesktopOnly": false
+}

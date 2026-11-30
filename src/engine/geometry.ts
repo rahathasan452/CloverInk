@@ -1,0 +1,539 @@
+import type { StrokeOptions } from 'perfect-freehand';
+import {
+  BadgeElement,
+  CloverElement,
+  PenType,
+  PointTuple,
+  RedactElement,
+  ShapeElement,
+  StrokeElement,
+  TextElement,
+  generateId,
+} from '../types';
+
+export interface Bounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export function getStrokeOptionsForPen(
+  penType: PenType,
+  size: number,
+  simulatePressure: boolean
+): StrokeOptions {
+  switch (penType) {
+    case 'ballpoint':
+      return {
+        size,
+        thinning: 0.15,
+        smoothing: 0.5,
+        streamline: 0.45,
+        simulatePressure,
+        start: { cap: true, taper: 0 },
+        end: { cap: true, taper: 0 },
+      };
+    case 'pencil':
+      return {
+        size,
+        thinning: 0.45,
+        smoothing: 0.35,
+        streamline: 0.3,
+        simulatePressure,
+        start: { cap: true, taper: 4 },
+        end: { cap: true, taper: 4 },
+      };
+    case 'highlighter':
+      return {
+        size: size * 2.4,
+        thinning: 0.05,
+        smoothing: 0.65,
+        streamline: 0.6,
+        simulatePressure: false,
+        start: { cap: false, taper: 0 },
+        end: { cap: false, taper: 0 },
+      };
+    case 'ink':
+    default:
+      return {
+        size,
+        thinning: 0.65,
+        smoothing: 0.5,
+        streamline: 0.5,
+        simulatePressure,
+        start: { cap: true, taper: 6 },
+        end: { cap: true, taper: 8 },
+      };
+  }
+}
+
+export function getSvgPathFromStroke(stroke: number[][]): string {
+  if (stroke.length === 0) return '';
+  if (stroke.length === 1) {
+    const [x, y] = stroke[0];
+    return `M ${x.toFixed(2)} ${y.toFixed(2)} Z`;
+  }
+
+  const d: string[] = [
+    `M ${stroke[0][0].toFixed(2)} ${stroke[0][1].toFixed(2)}`,
+    'Q',
+  ];
+
+  for (let i = 0; i < stroke.length; i++) {
+    const [x0, y0] = stroke[i];
+    const [x1, y1] = stroke[(i + 1) % stroke.length];
+    const mx = ((x0 + x1) / 2).toFixed(2);
+    const my = ((y0 + y1) / 2).toFixed(2);
+    d.push(`${x0.toFixed(2)} ${y0.toFixed(2)} ${mx} ${my}`);
+  }
+
+  d.push('Z');
+  return d.join(' ');
+}
+
+function perpendicularDistance(
+  point: PointTuple,
+  lineStart: PointTuple,
+  lineEnd: PointTuple
+): number {
+  const dx = lineEnd[0] - lineStart[0];
+  const dy = lineEnd[1] - lineStart[1];
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) {
+    return Math.hypot(point[0] - lineStart[0], point[1] - lineStart[1]);
+  }
+  const num = Math.abs(
+    dy * point[0] - dx * point[1] + lineEnd[0] * lineStart[1] - lineEnd[1] * lineStart[0]
+  );
+  return num / Math.sqrt(lenSq);
+}
+
+/**
+ * Ramer-Douglas-Peucker simplification preserving original pressure values.
+ */
+export function simplifyPoints(points: PointTuple[], tolerance: number): PointTuple[] {
+  if (tolerance <= 0 || points.length <= 2) {
+    return points.slice();
+  }
+
+  let maxDist = 0;
+  let index = 0;
+  const end = points.length - 1;
+
+  for (let i = 1; i < end; i++) {
+    const dist = perpendicularDistance(points[i], points[0], points[end]);
+    if (dist > maxDist) {
+      index = i;
+      maxDist = dist;
+    }
+  }
+
+  if (maxDist > tolerance) {
+    const left = simplifyPoints(points.slice(0, index + 1), tolerance);
+    const right = simplifyPoints(points.slice(index), tolerance);
+    return left.slice(0, -1).concat(right);
+  }
+
+  return [points[0], points[end]];
+}
+
+export function distToSegmentSq(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
+  if (l2 === 0) {
+    return (px - x1) ** 2 + (py - y1) ** 2;
+  }
+  let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
+  t = Math.max(0, Math.min(1, t));
+  const projX = x1 + t * (x2 - x1);
+  const projY = y1 + t * (y2 - y1);
+  return (px - projX) ** 2 + (py - projY) ** 2;
+}
+
+function segmentsIntersect(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number
+): boolean {
+  const ccw = (p1x: number, p1y: number, p2x: number, p2y: number, p3x: number, p3y: number) =>
+    (p3y - p1y) * (p2x - p1x) > (p2y - p1y) * (p3x - p1x);
+  return (
+    ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) &&
+    ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy)
+  );
+}
+
+/**
+ * Partial/precision vector eraser: removes points/segments touched by eraserPoints
+ * and splits surviving contiguous runs into independent editable StrokeElements.
+ */
+export function eraseStrokePartially(
+  stroke: StrokeElement,
+  eraserPoints: [number, number][],
+  eraserRadius: number
+): StrokeElement[] {
+  if (stroke.points.length === 0 || eraserPoints.length === 0) {
+    return [stroke];
+  }
+
+  const threshold = eraserRadius + (stroke.penType === 'highlighter' ? stroke.size : stroke.size * 0.45);
+  const thresholdSq = threshold * threshold;
+
+  const isPointErased = (pt: PointTuple): boolean => {
+    for (let i = 0; i < eraserPoints.length; i++) {
+      const [ex1, ey1] = eraserPoints[i];
+      if (i === 0) {
+        if ((pt[0] - ex1) ** 2 + (pt[1] - ey1) ** 2 <= thresholdSq) return true;
+      } else {
+        const [ex0, ey0] = eraserPoints[i - 1];
+        if (distToSegmentSq(pt[0], pt[1], ex0, ey0, ex1, ey1) <= thresholdSq) return true;
+      }
+    }
+    return false;
+  };
+
+  const doesSegmentCrossEraser = (p0: PointTuple, p1: PointTuple): boolean => {
+    for (let i = 0; i < eraserPoints.length; i++) {
+      const [ex1, ey1] = eraserPoints[i];
+      if (distToSegmentSq(ex1, ey1, p0[0], p0[1], p1[0], p1[1]) <= thresholdSq) {
+        return true;
+      }
+      if (i > 0) {
+        const [ex0, ey0] = eraserPoints[i - 1];
+        if (segmentsIntersect(p0[0], p0[1], p1[0], p1[1], ex0, ey0, ex1, ey1)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const runs: PointTuple[][] = [];
+  let currentRun: PointTuple[] = [];
+  let anyRemoved = false;
+
+  for (let i = 0; i < stroke.points.length; i++) {
+    const pt = stroke.points[i];
+    if (isPointErased(pt)) {
+      anyRemoved = true;
+      if (currentRun.length > 0) {
+        runs.push(currentRun);
+        currentRun = [];
+      }
+      continue;
+    }
+
+    if (currentRun.length > 0) {
+      const prev = currentRun[currentRun.length - 1];
+      if (doesSegmentCrossEraser(prev, pt)) {
+        anyRemoved = true;
+        runs.push(currentRun);
+        currentRun = [pt];
+        continue;
+      }
+    }
+    currentRun.push(pt);
+  }
+
+  if (currentRun.length > 0) {
+    runs.push(currentRun);
+  }
+
+  if (!anyRemoved) {
+    return [stroke];
+  }
+
+  const wasSingleDot = stroke.points.length === 1;
+  const surviving = runs.filter((run) => (wasSingleDot ? run.length >= 1 : run.length >= 2));
+
+  return surviving.map((points, idx) => ({
+    ...stroke,
+    id: idx === 0 && surviving.length === 1 ? stroke.id : generateId(),
+    points,
+  }));
+}
+
+export function getElementBounds(el: CloverElement): Bounds {
+  switch (el.type) {
+    case 'stroke': {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      const pad = (el.penType === 'highlighter' ? el.size * 2.4 : el.size) * 0.55;
+      for (const [x, y] of el.points) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+      if (!Number.isFinite(minX)) {
+        return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+      }
+      return {
+        minX: minX - pad,
+        minY: minY - pad,
+        maxX: maxX + pad,
+        maxY: maxY + pad,
+      };
+    }
+    case 'shape': {
+      const pad = el.strokeWidth / 2 + (el.shape === 'arrow' ? 12 : 2);
+      return {
+        minX: Math.min(el.x1, el.x2) - pad,
+        minY: Math.min(el.y1, el.y2) - pad,
+        maxX: Math.max(el.x1, el.x2) + pad,
+        maxY: Math.max(el.y1, el.y2) + pad,
+      };
+    }
+    case 'badge':
+      return {
+        minX: el.x - el.radius,
+        minY: el.y - el.radius,
+        maxX: el.x + el.radius,
+        maxY: el.y + el.radius,
+      };
+    case 'text': {
+      const lines = el.text.split('\n');
+      const maxChars = Math.max(1, ...lines.map((l) => l.length));
+      const estW = maxChars * el.fontSize * 0.62 + 16;
+      const estH = lines.length * el.fontSize * 1.3 + 12;
+      return {
+        minX: el.x - 6,
+        minY: el.y - 4,
+        maxX: el.x + estW,
+        maxY: el.y + estH,
+      };
+    }
+    case 'redact':
+      return {
+        minX: Math.min(el.x, el.x + el.width),
+        minY: Math.min(el.y, el.y + el.height),
+        maxX: Math.max(el.x, el.x + el.width),
+        maxY: Math.max(el.y, el.y + el.height),
+      };
+  }
+}
+
+export function getSelectionBounds(elements: CloverElement[]): Bounds | null {
+  if (elements.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const el of elements) {
+    const b = getElementBounds(el);
+    if (b.minX < minX) minX = b.minX;
+    if (b.minY < minY) minY = b.minY;
+    if (b.maxX > maxX) maxX = b.maxX;
+    if (b.maxY > maxY) maxY = b.maxY;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+export function hitTestElement(el: CloverElement, x: number, y: number, radius = 10): boolean {
+  switch (el.type) {
+    case 'stroke': {
+      const r = radius + (el.penType === 'highlighter' ? el.size : el.size * 0.5);
+      const rSq = r * r;
+      if (el.points.length === 1) {
+        return (x - el.points[0][0]) ** 2 + (y - el.points[0][1]) ** 2 <= rSq;
+      }
+      for (let i = 1; i < el.points.length; i++) {
+        const [x0, y0] = el.points[i - 1];
+        const [x1, y1] = el.points[i];
+        if (distToSegmentSq(x, y, x0, y0, x1, y1) <= rSq) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case 'shape': {
+      const r = radius + el.strokeWidth / 2;
+      if (el.shape === 'line' || el.shape === 'arrow') {
+        return distToSegmentSq(x, y, el.x1, el.y1, el.x2, el.y2) <= r * r;
+      }
+      const minX = Math.min(el.x1, el.x2);
+      const maxX = Math.max(el.x1, el.x2);
+      const minY = Math.min(el.y1, el.y2);
+      const maxY = Math.max(el.y1, el.y2);
+      if (el.shape === 'rect') {
+        const nearOuter = x >= minX - r && x <= maxX + r && y >= minY - r && y <= maxY + r;
+        if (!nearOuter) return false;
+        if (el.fillColor) return true;
+        const strictlyInside = x > minX + r && x < maxX - r && y > minY + r && y < maxY - r;
+        return !strictlyInside;
+      }
+      // ellipse
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      const rx = Math.max(1, (maxX - minX) / 2);
+      const ry = Math.max(1, (maxY - minY) / 2);
+      const norm = ((x - cx) / (rx + r)) ** 2 + ((y - cy) / (ry + r)) ** 2;
+      if (norm > 1) return false;
+      if (el.fillColor) return true;
+      const innerRx = Math.max(0, rx - r);
+      const innerRy = Math.max(0, ry - r);
+      if (innerRx <= 0 || innerRy <= 0) return true;
+      const innerNorm = ((x - cx) / innerRx) ** 2 + ((y - cy) / innerRy) ** 2;
+      return innerNorm >= 1;
+    }
+    case 'badge':
+      return (x - el.x) ** 2 + (y - el.y) ** 2 <= (el.radius + radius) ** 2;
+    case 'text':
+    case 'redact': {
+      const b = getElementBounds(el);
+      return x >= b.minX - radius && x <= b.maxX + radius && y >= b.minY - radius && y <= b.maxY + radius;
+    }
+  }
+}
+
+export function pointInPolygon(x: number, y: number, polygon: [number, number][]): boolean {
+  if (polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, yi] = polygon[i];
+    const [xj, yj] = polygon[j];
+    const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+export function selectElementsInLasso(
+  elements: CloverElement[],
+  polygon: [number, number][]
+): string[] {
+  if (polygon.length < 3) return [];
+  const selected: string[] = [];
+
+  for (const el of elements) {
+    if (el.type === 'stroke') {
+      if (el.points.some(([px, py]) => pointInPolygon(px, py, polygon))) {
+        selected.push(el.id);
+      }
+      continue;
+    }
+    const b = getElementBounds(el);
+    const cx = (b.minX + b.maxX) / 2;
+    const cy = (b.minY + b.maxY) / 2;
+    const samplePoints: [number, number][] = [
+      [cx, cy],
+      [b.minX, b.minY],
+      [b.maxX, b.minY],
+      [b.maxX, b.maxY],
+      [b.minX, b.maxY],
+    ];
+    if (samplePoints.some(([px, py]) => pointInPolygon(px, py, polygon))) {
+      selected.push(el.id);
+    }
+  }
+
+  return selected;
+}
+
+export function translateElement(el: CloverElement, dx: number, dy: number): CloverElement {
+  switch (el.type) {
+    case 'stroke':
+      return {
+        ...el,
+        points: el.points.map(([x, y, p]) => [x + dx, y + dy, p]),
+      };
+    case 'shape':
+      return {
+        ...el,
+        x1: el.x1 + dx,
+        y1: el.y1 + dy,
+        x2: el.x2 + dx,
+        y2: el.y2 + dy,
+      };
+    case 'badge':
+    case 'text':
+    case 'redact':
+      return {
+        ...el,
+        x: el.x + dx,
+        y: el.y + dy,
+      };
+  }
+}
+
+export function scaleElement(
+  el: CloverElement,
+  originX: number,
+  originY: number,
+  scaleX: number,
+  scaleY: number
+): CloverElement {
+  const avgScale = (Math.abs(scaleX) + Math.abs(scaleY)) / 2;
+  switch (el.type) {
+    case 'stroke':
+      return {
+        ...el,
+        size: Math.max(1, el.size * avgScale),
+        points: el.points.map(([x, y, p]) => [
+          originX + (x - originX) * scaleX,
+          originY + (y - originY) * scaleY,
+          p,
+        ]),
+      };
+    case 'shape':
+      return {
+        ...el,
+        strokeWidth: Math.max(1, el.strokeWidth * avgScale),
+        x1: originX + (el.x1 - originX) * scaleX,
+        y1: originY + (el.y1 - originY) * scaleY,
+        x2: originX + (el.x2 - originX) * scaleX,
+        y2: originY + (el.y2 - originY) * scaleY,
+      };
+    case 'badge':
+      return {
+        ...el,
+        x: originX + (el.x - originX) * scaleX,
+        y: originY + (el.y - originY) * scaleY,
+        radius: Math.max(8, el.radius * avgScale),
+      };
+    case 'text':
+      return {
+        ...el,
+        x: originX + (el.x - originX) * scaleX,
+        y: originY + (el.y - originY) * scaleY,
+        fontSize: Math.max(8, el.fontSize * avgScale),
+      };
+    case 'redact':
+      return {
+        ...el,
+        x: originX + (el.x - originX) * scaleX,
+        y: originY + (el.y - originY) * scaleY,
+        width: el.width * scaleX,
+        height: el.height * scaleY,
+      };
+  }
+}
+
+export function recolorElement(el: CloverElement, color: string): CloverElement {
+  if (el.type === 'redact') {
+    return el.mode === 'solid' ? { ...el, color } : el;
+  }
+  return { ...el, color };
+}
+
+export function cloneElement(el: CloverElement, offsetX = 16, offsetY = 16): CloverElement {
+  const translated = translateElement(el, offsetX, offsetY);
+  return {
+    ...translated,
+    id: generateId(),
+  };
+}

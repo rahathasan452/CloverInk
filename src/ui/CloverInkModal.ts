@@ -1,0 +1,78 @@
+import { App, Modal, TFile } from 'obsidian';
+import type CloverInkPlugin from '../main';
+import { createEmptyDocument } from '../types';
+import { CloverCanvasEditor } from './CloverCanvasEditor';
+
+export class CloverInkModal extends Modal {
+  private plugin: CloverInkPlugin;
+  private targetFile: TFile | null;
+  private sourceNotePath?: string;
+  private editor: CloverCanvasEditor | null = null;
+
+  constructor(
+    app: App,
+    plugin: CloverInkPlugin,
+    targetFile: TFile | null,
+    sourceNotePath?: string
+  ) {
+    super(app);
+    this.plugin = plugin;
+    this.targetFile = targetFile;
+    this.sourceNotePath = sourceNotePath;
+  }
+
+  async onOpen(): Promise<void> {
+    this.modalEl.addClass('cloverink-modal-container');
+    this.contentEl.empty();
+
+    if (this.targetFile) {
+      const loaded = await this.plugin.storage.loadFromFile(this.targetFile);
+      this.editor = new CloverCanvasEditor({
+        app: this.app,
+        containerEl: this.contentEl,
+        doc: loaded.doc,
+        baseImage: loaded.baseImage,
+        targetFile: this.targetFile,
+        sourceNotePath: this.sourceNotePath,
+        settings: this.plugin.settings,
+        storage: this.plugin.storage,
+        disposeImage: loaded.dispose,
+        onSaved: (savedFile) => {
+          this.targetFile = savedFile;
+        },
+        onCloseRequest: () => {
+          this.close();
+        },
+      });
+    } else {
+      const doc = createEmptyDocument(
+        'note',
+        1200,
+        900,
+        this.plugin.settings.defaultAdaptToTheme
+      );
+      this.editor = new CloverCanvasEditor({
+        app: this.app,
+        containerEl: this.contentEl,
+        doc,
+        baseImage: null,
+        targetFile: null,
+        sourceNotePath: this.sourceNotePath,
+        settings: this.plugin.settings,
+        storage: this.plugin.storage,
+        onSaved: (savedFile) => {
+          this.targetFile = savedFile;
+        },
+        onCloseRequest: () => {
+          this.close();
+        },
+      });
+    }
+  }
+
+  onClose(): void {
+    this.editor?.destroy();
+    this.editor = null;
+    this.contentEl.empty();
+  }
+}
