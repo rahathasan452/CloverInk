@@ -1,13 +1,9 @@
 import type { StrokeOptions } from 'perfect-freehand';
 import {
-  BadgeElement,
   CloverElement,
   PenType,
   PointTuple,
-  RedactElement,
-  ShapeElement,
   StrokeElement,
-  TextElement,
   generateId,
 } from '../types';
 

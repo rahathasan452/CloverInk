@@ -58,7 +58,7 @@ export class ImageOverlayManager {
     const sourcePath = activeFile?.path || '';
     const embeds = document.querySelectorAll('.markdown-source-view .image-embed');
     embeds.forEach((embedEl) => {
-      if (embedEl instanceof HTMLElement) {
+      if (embedEl.instanceOf(HTMLElement)) {
         void this.enhanceEmbedElement(embedEl, sourcePath);
       }
     });
@@ -67,7 +67,7 @@ export class ImageOverlayManager {
   private async processContainer(container: HTMLElement, sourcePath: string): Promise<void> {
     const embeds = container.querySelectorAll('.image-embed');
     for (const embedEl of Array.from(embeds)) {
-      if (embedEl instanceof HTMLElement) {
+      if (embedEl.instanceOf(HTMLElement)) {
         await this.enhanceEmbedElement(embedEl, sourcePath);
       }
     }
@@ -160,7 +160,7 @@ export class ImageOverlayManager {
 
     const loaded = await this.plugin.storage.loadFromFile(file);
     const imgEl = embedEl.querySelector('img');
-    const actionsEl = embedEl.querySelector('.cloverink-img-actions') as HTMLElement | null;
+    const actionsEl = embedEl.querySelector<HTMLElement>('.cloverink-img-actions');
 
     if (imgEl) imgEl.addClass('cloverink-hidden-img');
     if (actionsEl) actionsEl.addClass('cloverink-hidden-img');
@@ -232,7 +232,7 @@ export class ImageOverlayManager {
     const activePath = this.app.workspace.getActiveFile()?.path || '';
     const embeds = document.querySelectorAll('.image-embed');
     for (const el of Array.from(embeds)) {
-      if (!(el instanceof HTMLElement)) continue;
+      if (!el.instanceOf(HTMLElement)) continue;
       const srcAttr = el.getAttribute('src') || '';
       const imgEl = el.querySelector('img');
       const resolved =

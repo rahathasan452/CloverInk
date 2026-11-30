@@ -1,9 +1,9 @@
 {
   "id": "cloverink",
   "name": "CloverInk",
-  "version": "1.0.0",
-  "minAppVersion": "1.5.0",
-  "description": "Stylus-first image annotation and handwritten note plugin for Obsidian across PC, tablet, and mobile.",
+  "version": "1.0.1",
+  "minAppVersion": "1.7.2",
+  "description": "Stylus-first image annotation and handwritten note editor across PC, tablet, and mobile.",
   "author": "Rahat Hasan",
   "authorUrl": "https://github.com/rahathasan452",
   "isDesktopOnly": false

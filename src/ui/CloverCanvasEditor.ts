@@ -342,11 +342,7 @@ export class CloverCanvasEditor {
 
   private syncCanvasTouchAction(): void {
     // In inline mode with palm rejection ON, 1-finger vertical touch scrolls the Markdown note
-    if (this.inlineMode && this.penOnlyMode) {
-      this.canvas.style.touchAction = 'pan-y';
-    } else {
-      this.canvas.style.touchAction = 'none';
-    }
+    this.canvas.toggleClass('cloverink-touch-pan-y', this.inlineMode && this.penOnlyMode);
   }
 
   private buildInlineResizeHandle(): void {
@@ -837,13 +833,18 @@ export class CloverCanvasEditor {
     const rootRect = this.rootEl.getBoundingClientRect();
     const btnRect = anchorBtn.getBoundingClientRect();
     const left = Math.max(8, Math.min(rootRect.width - 260, btnRect.left - rootRect.left));
-    this.popoverEl.style.left = `${left}px`;
     if (this.settings.toolbarPosition === 'bottom' && !this.inlineMode) {
-      this.popoverEl.style.top = 'auto';
-      this.popoverEl.style.bottom = `${rootRect.bottom - btnRect.top + 8}px`;
+      this.popoverEl.setCssStyles({
+        left: `${left}px`,
+        top: 'auto',
+        bottom: `${rootRect.bottom - btnRect.top + 8}px`,
+      });
     } else {
-      this.popoverEl.style.bottom = 'auto';
-      this.popoverEl.style.top = `${btnRect.bottom - rootRect.top + 8}px`;
+      this.popoverEl.setCssStyles({
+        left: `${left}px`,
+        bottom: 'auto',
+        top: `${btnRect.bottom - rootRect.top + 8}px`,
+      });
     }
   }
 
@@ -1145,20 +1146,22 @@ export class CloverCanvasEditor {
         text: 'Update pinned preset slot',
         cls: 'cloverink-mini-btn cloverink-full-btn',
       });
-      savePresetBtn.addEventListener('click', async () => {
-        const preset = this.settings.penPresets.find((p) => p.id === this.activePresetId);
-        if (preset) {
-          preset.color = this.getActiveColor();
-          preset.size = this.strokeSize;
-          preset.tool = isHl ? 'highlighter' : 'pen';
-          preset.penType = isHl ? 'highlighter' : this.penType;
-          const btn = this.presetButtons.get(preset.id);
-          const pDot = btn?.querySelector('.cloverink-preset-dot') as HTMLElement | null;
-          if (pDot) pDot.style.backgroundColor = preset.color;
-          await this.onSaveSettings?.();
-          new Notice('Updated pinned pen preset.');
-        }
-        this.closePopover();
+      savePresetBtn.addEventListener('click', () => {
+        void (async () => {
+          const preset = this.settings.penPresets.find((p) => p.id === this.activePresetId);
+          if (preset) {
+            preset.color = this.getActiveColor();
+            preset.size = this.strokeSize;
+            preset.tool = isHl ? 'highlighter' : 'pen';
+            preset.penType = isHl ? 'highlighter' : this.penType;
+            const btn = this.presetButtons.get(preset.id);
+            const pDot = btn?.querySelector<HTMLElement>('.cloverink-preset-dot');
+            if (pDot) pDot.setCssStyles({ backgroundColor: preset.color });
+            await this.onSaveSettings?.();
+            new Notice('Updated pinned pen preset.');
+          }
+          this.closePopover();
+        })();
       });
     }
   }
@@ -2182,7 +2185,7 @@ export class CloverCanvasEditor {
     });
 
     this.inlineOverlayEl = overlay;
-    setTimeout(() => textarea.focus(), 10);
+    window.setTimeout(() => textarea.focus(), 10);
   }
 
   private openInlineBadgeInput(
@@ -2227,7 +2230,7 @@ export class CloverCanvasEditor {
       }
     });
     this.inlineOverlayEl = overlay;
-    setTimeout(() => numInput.focus(), 10);
+    window.setTimeout(() => numInput.focus(), 10);
   }
 
   private recolorSelected(newColor: string): void {
@@ -2293,7 +2296,7 @@ export class CloverCanvasEditor {
   private requestRender(): void {
     if (this.rafPending || this.destroyed) return;
     this.rafPending = true;
-    requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
       this.rafPending = false;
       if (!this.destroyed) {
         this.render();

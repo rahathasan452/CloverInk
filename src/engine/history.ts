@@ -1,6 +1,6 @@
 function cloneSnapshot<T>(value: T): T {
-  if (typeof globalThis.structuredClone === 'function') {
-    return globalThis.structuredClone(value);
+  if (typeof window !== 'undefined' && typeof window.structuredClone === 'function') {
+    return window.structuredClone(value);
   }
   return JSON.parse(JSON.stringify(value)) as T;
 }

@@ -327,7 +327,7 @@ function drawRedact(
   }
 
   // Pixelate (also acts as clean fallback if ctx.filter is unavailable on mobile WebKit)
-  const off = document.createElement('canvas');
+  const off = createEl('canvas');
   const smallW = Math.max(1, Math.ceil(rw / block));
   const smallH = Math.max(1, Math.ceil(rh / block));
   off.width = smallW;
@@ -512,7 +512,7 @@ export async function exportDocumentToRasterBuffer(
   mimeType: 'image/png' | 'image/jpeg' | 'image/webp' = 'image/png'
 ): Promise<ArrayBuffer> {
   const fullSize = getDocumentCanvasSize(doc);
-  const fullCanvas = document.createElement('canvas');
+  const fullCanvas = createEl('canvas');
   fullCanvas.width = fullSize.width;
   fullCanvas.height = fullSize.height;
 
@@ -533,7 +533,7 @@ export async function exportDocumentToRasterBuffer(
     const cw = Math.min(fullSize.width - cx, Math.round(doc.crop.width));
     const ch = Math.min(fullSize.height - cy, Math.round(doc.crop.height));
     if (cw > 2 && ch > 2) {
-      outCanvas = document.createElement('canvas');
+      outCanvas = createEl('canvas');
       outCanvas.width = cw;
       outCanvas.height = ch;
       const cropCtx = outCanvas.getContext('2d');
@@ -584,7 +584,7 @@ export async function exportDocumentForOcrBase64(
   const outW = Math.max(1, Math.round(rw * scale));
   const outH = Math.max(1, Math.round(rh * scale));
 
-  const outCanvas = document.createElement('canvas');
+  const outCanvas = createEl('canvas');
   outCanvas.width = outW;
   outCanvas.height = outH;
   const ctx = outCanvas.getContext('2d');

@@ -59,26 +59,30 @@ export class OcrResultModal extends Modal {
     });
 
     const copyBtn = footer.createEl('button', { text: 'Copy text' });
-    copyBtn.addEventListener('click', async () => {
-      const val = this.textarea.value.trim();
-      if (!val) {
-        new Notice('No text to copy.');
-        return;
-      }
-      await navigator.clipboard.writeText(val);
-      new Notice('Copied transcript to clipboard.');
+    copyBtn.addEventListener('click', () => {
+      void (async () => {
+        const val = this.textarea.value.trim();
+        if (!val) {
+          new Notice('No text to copy.');
+          return;
+        }
+        await navigator.clipboard.writeText(val);
+        new Notice('Copied transcript to clipboard.');
+      })();
     });
 
     if (this.opts.onInsertIntoNote) {
       const insertBtn = footer.createEl('button', { text: 'Insert as note text' });
-      insertBtn.addEventListener('click', async () => {
-        const val = this.textarea.value.trim();
-        if (!val) {
-          new Notice('No text to insert.');
-          return;
-        }
-        await this.opts.onInsertIntoNote?.(val);
-        new Notice('Inserted transcript into note.');
+      insertBtn.addEventListener('click', () => {
+        void (async () => {
+          const val = this.textarea.value.trim();
+          if (!val) {
+            new Notice('No text to insert.');
+            return;
+          }
+          await this.opts.onInsertIntoNote?.(val);
+          new Notice('Inserted transcript into note.');
+        })();
       });
     }
 
@@ -86,14 +90,16 @@ export class OcrResultModal extends Modal {
       text: 'Save to search index',
       cls: 'mod-cta',
     });
-    saveBtn.addEventListener('click', async () => {
-      saveBtn.disabled = true;
-      try {
-        await this.opts.onSaveTranscript(this.textarea.value.trim());
-        this.close();
-      } finally {
-        saveBtn.disabled = false;
-      }
+    saveBtn.addEventListener('click', () => {
+      void (async () => {
+        saveBtn.disabled = true;
+        try {
+          await this.opts.onSaveTranscript(this.textarea.value.trim());
+          this.close();
+        } finally {
+          saveBtn.disabled = false;
+        }
+      })();
     });
 
     if (this.opts.autoRunOnOpen && this.opts.canRunOcr) {

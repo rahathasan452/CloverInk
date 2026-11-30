@@ -245,7 +245,7 @@ export default class CloverInkPlugin extends Plugin {
         kind: file ? 'image-annotation' : 'note',
       },
     });
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
   }
 
   private async annotateClipboardImage(): Promise<void> {

@@ -205,8 +205,12 @@ export const DEFAULT_SETTINGS: CloverInkSettings = {
 };
 
 export function generateId(): string {
-  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID();
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.crypto !== 'undefined' &&
+    typeof window.crypto.randomUUID === 'function'
+  ) {
+    return window.crypto.randomUUID();
   }
   const rand = (): string => Math.floor((1 + Math.random()) * 0x10000).toString(16).slice(1);
   return `${rand()}${rand()}-${rand()}-4${rand().slice(1)}-${rand()}-${rand()}${rand()}${rand()}`;

@@ -1,7 +1,7 @@
 /* CloverInk Styles — PC, Tablet & Mobile Responsive */
 
-.cloverink-view-container {
-  padding: 0 !important;
+.workspace-leaf-content[data-type='cloverink-editor-view'] .view-content.cloverink-view-container {
+  padding: 0;
   height: 100%;
   overflow: hidden;
 }
@@ -56,7 +56,6 @@
   border-bottom: 1px solid var(--background-modifier-border);
   z-index: 20;
   overflow-x: auto;
-  scrollbar-width: thin;
 }
 
 .cloverink-toolbar-bottom .cloverink-toolbar {
@@ -148,6 +147,10 @@
   height: 100%;
   touch-action: none;
   cursor: crosshair;
+}
+
+.cloverink-canvas.cloverink-touch-pan-y {
+  touch-action: pan-y;
 }
 
 .cloverink-popover {
@@ -526,8 +529,9 @@
   cursor: pointer;
 }
 
-.cloverink-hidden-img {
-  display: none !important;
+.cloverink-embed-host .cloverink-hidden-img,
+.cloverink-embed-host img.cloverink-hidden-img {
+  display: none;
 }
 
 body.theme-dark img.cloverink-adaptive-svg {

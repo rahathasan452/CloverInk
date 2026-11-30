@@ -148,7 +148,6 @@ export class CloverInkSettingTab extends PluginSettingTab {
         slider
           .setLimits(0, 1.5, 0.1)
           .setValue(this.plugin.settings.simplificationTolerance)
-          .setDynamicTooltip()
           .onChange(async (value) => {
             this.plugin.settings.simplificationTolerance = value;
             await this.plugin.saveSettings();
