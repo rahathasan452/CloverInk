@@ -1,7 +1,7 @@
 import { Notice, Plugin, TAbstractFile, TFile } from 'obsidian';
 import { CloverInkSettingTab } from './settings';
 import { VaultStorageService } from './storage/vaultStorage';
-import { CloverInkSettings, DEFAULT_SETTINGS, OpenMode } from './types';
+import { CloverInkSettings, DEFAULT_SETTINGS, OpenMode, createEmptyDocument } from './types';
 import { CloverInkModal } from './ui/CloverInkModal';
 import { CloverInkView, VIEW_TYPE_CLOVERINK } from './ui/CloverInkView';
 import { ImageOverlayManager } from './ui/ImageOverlayManager';
@@ -26,7 +26,7 @@ export default class CloverInkPlugin extends Plugin {
 
     this.addSettingTab(new CloverInkSettingTab(this.app, this));
 
-    this.addRibbonIcon('pen-tool', 'CloverInk: New Handwritten Note', () => {
+    this.addRibbonIcon('pen-tool', 'CloverInk: New handwritten note', () => {
       void this.openNewHandwrittenNote();
     });
 
@@ -35,6 +35,14 @@ export default class CloverInkPlugin extends Plugin {
       name: 'New handwritten note',
       callback: () => {
         void this.openNewHandwrittenNote();
+      },
+    });
+
+    this.addCommand({
+      id: 'insert-inline-handwritten-canvas',
+      name: 'Insert inline handwritten canvas',
+      callback: () => {
+        void this.insertInlineHandwrittenCanvas();
       },
     });
 
@@ -166,6 +174,28 @@ export default class CloverInkPlugin extends Plugin {
   async openNewHandwrittenNote(overrideMode?: OpenMode): Promise<void> {
     const activeNotePath = this.app.workspace.getActiveFile()?.path;
     await this.openCloverEditor(null, activeNotePath, overrideMode);
+  }
+
+  async insertInlineHandwrittenCanvas(): Promise<void> {
+    const activeFile = this.app.workspace.getActiveFile();
+    if (!activeFile) {
+      new Notice('Open a Markdown note first to insert an inline handwritten canvas.');
+      return;
+    }
+    const doc = createEmptyDocument(
+      'note',
+      1200,
+      700,
+      this.settings.defaultAdaptToTheme,
+      this.settings.defaultPaperTemplate,
+      this.settings.defaultExportTemplate
+    );
+    const saved = await this.storage.saveHandwrittenNote(doc, null, activeFile.path);
+    await this.storage.insertEmbedInActiveNote(saved, activeFile.path);
+    // Give Live Preview / Reading View a brief moment to render the new image embed
+    window.setTimeout(() => {
+      void this.overlayManager.activateInlineEditorForFile(saved.path);
+    }, 260);
   }
 
   async openCloverEditor(

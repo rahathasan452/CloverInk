@@ -450,4 +450,105 @@ export class VaultStorageService {
 
     return false;
   }
+
+  async restoreOriginalFromBackup(
+    file: TFile,
+    doc: CloverInkDocument
+  ): Promise<TFile | null> {
+    if (!doc.backupOriginalPath) return null;
+    const backupExists = await this.app.vault.adapter.exists(doc.backupOriginalPath);
+    if (!backupExists) return null;
+
+    const origBytes = await this.app.vault.adapter.readBinary(doc.backupOriginalPath);
+    const backupExt = doc.backupOriginalPath.split('.').pop()?.toLowerCase() || 'png';
+    let destFile = file;
+
+    if (file.extension.toLowerCase() !== backupExt) {
+      const parent = file.parent?.path ? `${file.parent.path}/` : '';
+      let targetPath = normalizePath(`${parent}${file.basename}.${backupExt}`);
+      let idx = 1;
+      while (await this.app.vault.adapter.exists(targetPath)) {
+        targetPath = normalizePath(`${parent}${file.basename}-${idx}.${backupExt}`);
+        idx++;
+      }
+      await this.app.fileManager.renameFile(file, targetPath);
+      const renamed = this.app.vault.getFileByPath(targetPath);
+      if (renamed) {
+        destFile = renamed;
+      }
+    }
+
+    await this.app.vault.modifyBinary(destFile, origBytes);
+    await this.app.vault.adapter.remove(doc.backupOriginalPath);
+    return destFile;
+  }
+
+  async inspectBackups(): Promise<{
+    totalFiles: number;
+    totalBytes: number;
+    orphanPaths: string[];
+  }> {
+    const settings = this.getSettings();
+    const backupDir = normalizePath(settings.backupFolder || '.cloverink/originals');
+    const dirExists = await this.app.vault.adapter.exists(backupDir);
+    if (!dirExists) {
+      return { totalFiles: 0, totalBytes: 0, orphanPaths: [] };
+    }
+
+    const listed = await this.app.vault.adapter.list(backupDir);
+    if (listed.files.length === 0) {
+      return { totalFiles: 0, totalBytes: 0, orphanPaths: [] };
+    }
+
+    const referenced = new Set<string>();
+    const allFiles = this.app.vault.getFiles();
+    for (const vf of allFiles) {
+      if (vf.extension.toLowerCase() !== 'png') continue;
+      try {
+        const buf = await this.app.vault.readBinary(vf);
+        const doc = extractCloverDataFromPng(buf);
+        if (doc?.backupOriginalPath) {
+          referenced.add(normalizePath(doc.backupOriginalPath));
+        }
+      } catch {
+        // Skip unreadable files
+      }
+    }
+
+    let totalBytes = 0;
+    const orphanPaths: string[] = [];
+    for (const p of listed.files) {
+      const norm = normalizePath(p);
+      const st = await this.app.vault.adapter.stat(norm);
+      if (st) totalBytes += st.size;
+      if (!referenced.has(norm)) {
+        orphanPaths.push(norm);
+      }
+    }
+
+    return {
+      totalFiles: listed.files.length,
+      totalBytes,
+      orphanPaths,
+    };
+  }
+
+  async purgeOrphanedBackups(): Promise<{ removedCount: number; freedBytes: number }> {
+    const info = await this.inspectBackups();
+    let removedCount = 0;
+    let freedBytes = 0;
+
+    for (const orphan of info.orphanPaths) {
+      try {
+        const st = await this.app.vault.adapter.stat(orphan);
+        await this.app.vault.adapter.remove(orphan);
+        removedCount++;
+        if (st) freedBytes += st.size;
+      } catch {
+        // Ignore individual removal failures
+      }
+    }
+
+    return { removedCount, freedBytes };
+  }
 }

@@ -37,6 +37,7 @@ export class CloverInkModal extends Modal {
         settings: this.plugin.settings,
         storage: this.plugin.storage,
         disposeImage: loaded.dispose,
+        onSaveSettings: () => this.plugin.saveSettings(),
         onSaved: (savedFile) => {
           this.targetFile = savedFile;
         },
@@ -49,7 +50,9 @@ export class CloverInkModal extends Modal {
         'note',
         1200,
         900,
-        this.plugin.settings.defaultAdaptToTheme
+        this.plugin.settings.defaultAdaptToTheme,
+        this.plugin.settings.defaultPaperTemplate,
+        this.plugin.settings.defaultExportTemplate
       );
       this.editor = new CloverCanvasEditor({
         app: this.app,
@@ -60,6 +63,7 @@ export class CloverInkModal extends Modal {
         sourceNotePath: this.sourceNotePath,
         settings: this.plugin.settings,
         storage: this.plugin.storage,
+        onSaveSettings: () => this.plugin.saveSettings(),
         onSaved: (savedFile) => {
           this.targetFile = savedFile;
         },

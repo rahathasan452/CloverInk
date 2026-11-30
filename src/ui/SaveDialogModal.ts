@@ -10,19 +10,25 @@ export class SaveDialogModal extends Modal {
   private selectedMode: SaveMode;
   private updateNoteLink: boolean;
   private hasSourceNote: boolean;
+  private hasBackupOriginal: boolean;
   private onChoose: (choice: SaveDialogChoice) => void;
+  private onRestoreOriginal?: () => void;
 
   constructor(
     app: App,
     defaultMode: SaveMode,
     hasSourceNote: boolean,
-    onChoose: (choice: SaveDialogChoice) => void
+    onChoose: (choice: SaveDialogChoice) => void,
+    hasBackupOriginal = false,
+    onRestoreOriginal?: () => void
   ) {
     super(app);
     this.selectedMode = defaultMode;
     this.hasSourceNote = hasSourceNote;
     this.updateNoteLink = hasSourceNote;
+    this.hasBackupOriginal = hasBackupOriginal;
     this.onChoose = onChoose;
+    this.onRestoreOriginal = onRestoreOriginal;
   }
 
   onOpen(): void {
@@ -30,7 +36,7 @@ export class SaveDialogModal extends Modal {
     contentEl.empty();
     contentEl.addClass('cloverink-save-modal');
 
-    contentEl.createEl('h3', { text: 'Save Annotated Image' });
+    contentEl.createEl('h3', { text: 'Save annotated image' });
 
     const options: {
       mode: SaveMode;
@@ -41,21 +47,21 @@ export class SaveDialogModal extends Modal {
     }[] = [
       {
         mode: 'annotated-copy',
-        title: 'Save Annotated Copy',
-        badge: 'Non-Destructive',
-        desc: 'Keeps the original image untouched and creates/updates an annotated .png copy with editable strokes.',
+        title: 'Save annotated copy',
+        badge: 'Non-destructive',
+        desc: 'Keeps the original image untouched and creates or updates an annotated .png copy with editable strokes.',
       },
       {
         mode: 'smart-overwrite',
-        title: 'Smart Overwrite Original',
-        badge: 'Editable Backup',
+        title: 'Smart overwrite original',
+        badge: 'Editable backup',
         desc: 'Backs up the clean original into .cloverink/originals/ and embeds editable strokes into the image.',
       },
       {
         mode: 'permanent-overwrite',
-        title: 'Permanent Bake',
+        title: 'Permanent bake',
         badge: 'Destructive',
-        desc: 'Flattens pixels directly onto the file and removes editable stroke data & backups. Ideal for permanent redaction.',
+        desc: 'Flattens pixels directly onto the file and removes editable stroke data and backups. Ideal for permanent redaction.',
         warning: true,
       },
     ];
@@ -88,7 +94,7 @@ export class SaveDialogModal extends Modal {
     if (this.hasSourceNote) {
       new Setting(contentEl)
         .setName('Update embed link in active note')
-        .setDesc('For Annotated Copy, replace the original image link in your note with the annotated copy.')
+        .setDesc('For annotated copy, replace the original image link in your note with the annotated copy.')
         .addToggle((toggle) =>
           toggle.setValue(this.updateNoteLink).onChange((val) => {
             this.updateNoteLink = val;
@@ -97,6 +103,18 @@ export class SaveDialogModal extends Modal {
     }
 
     const footer = contentEl.createDiv({ cls: 'cloverink-save-footer' });
+
+    if (this.hasBackupOriginal && this.onRestoreOriginal) {
+      const restoreBtn = footer.createEl('button', {
+        text: 'Restore original image',
+        cls: 'cloverink-restore-btn',
+      });
+      restoreBtn.addEventListener('click', () => {
+        this.close();
+        this.onRestoreOriginal?.();
+      });
+    }
+
     const cancelBtn = footer.createEl('button', { text: 'Cancel' });
     cancelBtn.addEventListener('click', () => this.close());
 

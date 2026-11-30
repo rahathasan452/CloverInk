@@ -4,6 +4,7 @@ import {
   CloverElement,
   CloverInkDocument,
   CropRect,
+  PaperTemplate,
   RedactElement,
   ShapeElement,
   StrokeElement,
@@ -189,6 +190,109 @@ function drawText(
   ctx.restore();
 }
 
+function drawTransformedBaseImage(
+  ctx: CanvasRenderingContext2D,
+  doc: CloverInkDocument,
+  baseImage: HTMLImageElement
+): void {
+  const rot = doc.imageRotation || 0;
+  const flipX = doc.flipX ? -1 : 1;
+  const flipY = doc.flipY ? -1 : 1;
+
+  if (rot === 0 && flipX === 1 && flipY === 1) {
+    ctx.drawImage(baseImage, doc.margins.left, doc.margins.top, doc.width, doc.height);
+    return;
+  }
+
+  const cx = doc.margins.left + doc.width / 2;
+  const cy = doc.margins.top + doc.height / 2;
+  const drawW = rot === 90 || rot === 270 ? doc.height : doc.width;
+  const drawH = rot === 90 || rot === 270 ? doc.width : doc.height;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (rot !== 0) {
+    ctx.rotate((rot * Math.PI) / 180);
+  }
+  if (flipX !== 1 || flipY !== 1) {
+    ctx.scale(flipX, flipY);
+  }
+  ctx.drawImage(baseImage, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.restore();
+}
+
+function drawPaperTemplate(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  template: PaperTemplate,
+  darkPreview: boolean
+): void {
+  if (template === 'blank') return;
+
+  ctx.save();
+  const subtleColor = darkPreview ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.1)';
+  const accentColor = darkPreview ? 'rgba(248,113,113,0.35)' : 'rgba(239,68,68,0.28)';
+
+  if (template === 'dot-grid') {
+    ctx.fillStyle = subtleColor;
+    const step = 32;
+    for (let gx = step; gx < width; gx += step) {
+      for (let gy = step; gy < height; gy += step) {
+        ctx.fillRect(gx, gy, 1.5, 1.5);
+      }
+    }
+  } else if (template === 'grid') {
+    ctx.strokeStyle = subtleColor;
+    ctx.lineWidth = 1;
+    const step = 32;
+    ctx.beginPath();
+    for (let gx = step; gx < width; gx += step) {
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, height);
+    }
+    for (let gy = step; gy < height; gy += step) {
+      ctx.moveTo(0, gy);
+      ctx.lineTo(width, gy);
+    }
+    ctx.stroke();
+  } else if (template === 'lined') {
+    ctx.strokeStyle = subtleColor;
+    ctx.lineWidth = 1;
+    const step = 36;
+    ctx.beginPath();
+    for (let gy = step; gy < height; gy += step) {
+      ctx.moveTo(0, gy);
+      ctx.lineTo(width, gy);
+    }
+    ctx.stroke();
+  } else if (template === 'cornell') {
+    ctx.strokeStyle = subtleColor;
+    ctx.lineWidth = 1;
+    const step = 36;
+    const cueX = Math.min(240, Math.round(width * 0.25));
+    const summaryY = Math.max(height - 160, Math.round(height * 0.8));
+
+    ctx.beginPath();
+    for (let gy = 72; gy < summaryY; gy += step) {
+      ctx.moveTo(0, gy);
+      ctx.lineTo(width, gy);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cueX, 0);
+    ctx.lineTo(cueX, summaryY);
+    ctx.moveTo(0, summaryY);
+    ctx.lineTo(width, summaryY);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 function drawRedact(
   ctx: CanvasRenderingContext2D,
   el: RedactElement,
@@ -217,7 +321,7 @@ function drawRedact(
     ctx.rect(rx, ry, rw, rh);
     ctx.clip();
     ctx.filter = `blur(${block}px)`;
-    ctx.drawImage(baseImage, doc.margins.left, doc.margins.top, doc.width, doc.height);
+    drawTransformedBaseImage(ctx, doc, baseImage);
     ctx.restore();
     return;
   }
@@ -231,17 +335,15 @@ function drawRedact(
   const offCtx = off.getContext('2d');
   if (!offCtx) return;
 
-  // Map document region back to baseImage natural coordinates
-  const scaleX = baseImage.naturalWidth / doc.width;
-  const scaleY = baseImage.naturalHeight / doc.height;
-  const srcX = (rx - doc.margins.left) * scaleX;
-  const srcY = (ry - doc.margins.top) * scaleY;
-  const srcW = rw * scaleX;
-  const srcH = rh * scaleY;
-
   offCtx.fillStyle = '#ffffff';
   offCtx.fillRect(0, 0, smallW, smallH);
-  offCtx.drawImage(baseImage, srcX, srcY, srcW, srcH, 0, 0, smallW, smallH);
+
+  // Transform region so pixelation works accurately even when rotated/flipped
+  offCtx.save();
+  offCtx.scale(smallW / rw, smallH / rh);
+  offCtx.translate(-rx, -ry);
+  drawTransformedBaseImage(offCtx, doc, baseImage);
+  offCtx.restore();
 
   ctx.save();
   ctx.imageSmoothingEnabled = false;
@@ -277,20 +379,14 @@ export function renderDocumentToCanvas(
     }
   }
 
-  // Subtle dot grid inside editor for handwritten notes
-  if (options.showPaperGrid && doc.kind === 'note') {
-    ctx.fillStyle = darkPreview ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.09)';
-    const step = 32;
-    for (let gx = step; gx < width; gx += step) {
-      for (let gy = step; gy < height; gy += step) {
-        ctx.fillRect(gx, gy, 1.5, 1.5);
-      }
-    }
+  // Paper template guide (when shown in editor or baked into exported note)
+  if (doc.kind === 'note' && (options.showPaperGrid || doc.exportTemplate)) {
+    drawPaperTemplate(ctx, width, height, doc.paperTemplate || 'dot-grid', darkPreview);
   }
 
-  // Base image at margin offset
+  // Base image at margin offset (with optional rotation/flip)
   if (baseImage) {
-    ctx.drawImage(baseImage, doc.margins.left, doc.margins.top, doc.width, doc.height);
+    drawTransformedBaseImage(ctx, doc, baseImage);
   }
 
   // Elements
@@ -320,36 +416,57 @@ export function renderDocumentToCanvas(
 
   const invScale = 1 / Math.max(0.2, options.viewportScale || 1);
 
-  // Selection bounding box & corner scale handles
+  // Selection handles (endpoint handles for single line/arrow, bounding box + corners otherwise)
   if (options.selectedIds && options.selectedIds.size > 0) {
     const selectedEls = doc.elements.filter((el) => options.selectedIds!.has(el.id));
-    const bounds = getSelectionBounds(selectedEls);
-    if (bounds) {
-      const pad = 6 * invScale;
-      const bx = bounds.minX - pad;
-      const by = bounds.minY - pad;
-      const bw = bounds.maxX - bounds.minX + pad * 2;
-      const bh = bounds.maxY - bounds.minY + pad * 2;
-
-      ctx.strokeStyle = '#6366f1';
-      ctx.lineWidth = 1.5 * invScale;
-      ctx.setLineDash([5 * invScale, 4 * invScale]);
-      ctx.strokeRect(bx, by, bw, bh);
-      ctx.setLineDash([]);
-
-      const handleSize = 10 * invScale;
-      const corners: [number, number][] = [
-        [bx, by],
-        [bx + bw, by],
-        [bx + bw, by + bh],
-        [bx, by + bh],
-      ];
+    if (
+      selectedEls.length === 1 &&
+      selectedEls[0].type === 'shape' &&
+      (selectedEls[0].shape === 'line' || selectedEls[0].shape === 'arrow')
+    ) {
+      const s = selectedEls[0];
+      const r = 6 * invScale;
       ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = '#6366f1';
       ctx.lineWidth = 2 * invScale;
-      for (const [cx, cy] of corners) {
-        ctx.fillRect(cx - handleSize / 2, cy - handleSize / 2, handleSize, handleSize);
-        ctx.strokeRect(cx - handleSize / 2, cy - handleSize / 2, handleSize, handleSize);
+      for (const [ex, ey] of [
+        [s.x1, s.y1],
+        [s.x2, s.y2],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(ex, ey, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else {
+      const bounds = getSelectionBounds(selectedEls);
+      if (bounds) {
+        const pad = 6 * invScale;
+        const bx = bounds.minX - pad;
+        const by = bounds.minY - pad;
+        const bw = bounds.maxX - bounds.minX + pad * 2;
+        const bh = bounds.maxY - bounds.minY + pad * 2;
+
+        ctx.strokeStyle = '#6366f1';
+        ctx.lineWidth = 1.5 * invScale;
+        ctx.setLineDash([5 * invScale, 4 * invScale]);
+        ctx.strokeRect(bx, by, bw, bh);
+        ctx.setLineDash([]);
+
+        const handleSize = 10 * invScale;
+        const corners: [number, number][] = [
+          [bx, by],
+          [bx + bw, by],
+          [bx + bw, by + bh],
+          [bx, by + bh],
+        ];
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#6366f1';
+        ctx.lineWidth = 2 * invScale;
+        for (const [cx, cy] of corners) {
+          ctx.fillRect(cx - handleSize / 2, cy - handleSize / 2, handleSize, handleSize);
+          ctx.strokeRect(cx - handleSize / 2, cy - handleSize / 2, handleSize, handleSize);
+        }
       }
     }
   }

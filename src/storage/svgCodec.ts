@@ -7,6 +7,7 @@ import {
 import {
   BadgeElement,
   CloverInkDocument,
+  PaperTemplate,
   RedactElement,
   ShapeElement,
   StrokeElement,
@@ -149,11 +150,66 @@ function renderRedactSvg(el: RedactElement): string {
   return `<rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" fill="${escapeXml(fill)}" rx="2"/>`;
 }
 
+function renderPaperTemplateSvg(
+  vb: { minX: number; minY: number; width: number; height: number },
+  template: PaperTemplate
+): string {
+  if (template === 'blank') return '';
+  const maxX = vb.minX + vb.width;
+  const maxY = vb.minY + vb.height;
+  const parts: string[] = ['<g class="cloverink-template" pointer-events="none">'];
+  const lineColor = 'rgba(15,23,42,0.12)';
+
+  if (template === 'dot-grid') {
+    const step = 32;
+    const startX = Math.ceil(vb.minX / step) * step;
+    const startY = Math.ceil(vb.minY / step) * step;
+    for (let x = startX; x < maxX; x += step) {
+      for (let y = startY; y < maxY; y += step) {
+        parts.push(`<circle cx="${x}" cy="${y}" r="0.9" fill="${lineColor}"/>`);
+      }
+    }
+  } else if (template === 'grid') {
+    const step = 32;
+    const startX = Math.ceil(vb.minX / step) * step;
+    const startY = Math.ceil(vb.minY / step) * step;
+    for (let x = startX; x < maxX; x += step) {
+      parts.push(`<line x1="${x}" y1="${vb.minY}" x2="${x}" y2="${maxY}" stroke="${lineColor}" stroke-width="1"/>`);
+    }
+    for (let y = startY; y < maxY; y += step) {
+      parts.push(`<line x1="${vb.minX}" y1="${y}" x2="${maxX}" y2="${y}" stroke="${lineColor}" stroke-width="1"/>`);
+    }
+  } else if (template === 'lined') {
+    const step = 36;
+    const startY = Math.ceil(vb.minY / step) * step;
+    for (let y = startY; y < maxY; y += step) {
+      parts.push(`<line x1="${vb.minX}" y1="${y}" x2="${maxX}" y2="${y}" stroke="${lineColor}" stroke-width="1"/>`);
+    }
+  } else if (template === 'cornell') {
+    const step = 36;
+    const cueX = vb.minX + Math.min(240, Math.round(vb.width * 0.25));
+    const summaryY = vb.minY + Math.max(vb.height - 140, Math.round(vb.height * 0.8));
+    const startY = Math.ceil((vb.minY + 48) / step) * step;
+    for (let y = startY; y < summaryY; y += step) {
+      parts.push(`<line x1="${vb.minX}" y1="${y}" x2="${maxX}" y2="${y}" stroke="${lineColor}" stroke-width="1"/>`);
+    }
+    parts.push(`<line x1="${cueX}" y1="${vb.minY}" x2="${cueX}" y2="${summaryY}" stroke="rgba(239,68,68,0.28)" stroke-width="1.5"/>`);
+    parts.push(`<line x1="${vb.minX}" y1="${summaryY}" x2="${maxX}" y2="${summaryY}" stroke="rgba(239,68,68,0.28)" stroke-width="1.5"/>`);
+  }
+
+  parts.push('</g>');
+  return parts.join('');
+}
+
 export function serializeDocumentToSvg(doc: CloverInkDocument): string {
   const vb = computeSvgViewBox(doc);
   const bg =
     doc.backgroundColor && doc.backgroundColor !== 'transparent'
       ? `<rect x="${vb.minX}" y="${vb.minY}" width="${vb.width}" height="${vb.height}" fill="${escapeXml(doc.backgroundColor)}"/>`
+      : '';
+  const templateSvg =
+    doc.exportTemplate && doc.paperTemplate && doc.paperTemplate !== 'blank'
+      ? renderPaperTemplateSvg(vb, doc.paperTemplate)
       : '';
 
   const bodyParts: string[] = [];
@@ -186,6 +242,7 @@ export function serializeDocumentToSvg(doc: CloverInkDocument): string {
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb.minX} ${vb.minY} ${vb.width} ${vb.height}" width="${vb.width}" height="${vb.height}" data-cloverink="1" data-adaptive-theme="${doc.adaptToTheme ? '1' : '0'}">`,
     `<metadata id="cloverink-data"><![CDATA[${metadataJson}]]></metadata>`,
     bg,
+    templateSvg,
     ...bodyParts,
     '</svg>',
   ]

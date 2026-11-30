@@ -75,4 +75,20 @@ describe('svgCodec', () => {
     const svg = serializeDocumentToSvg(doc);
     expect(isAdaptiveCloverSvg(svg)).toBe(false);
   });
+
+  it('includes exported paper template guides and preserves transform metadata', () => {
+    const doc = createEmptyDocument('note', 800, 600, true, 'cornell', true);
+    doc.imageRotation = 90;
+    doc.flipX = true;
+    doc.flipY = false;
+
+    const svg = serializeDocumentToSvg(doc);
+    expect(svg).toContain('class="cloverink-template"');
+
+    const parsed = parseCloverDataFromSvg(svg);
+    expect(parsed?.paperTemplate).toBe('cornell');
+    expect(parsed?.exportTemplate).toBe(true);
+    expect(parsed?.imageRotation).toBe(90);
+    expect(parsed?.flipX).toBe(true);
+  });
 });

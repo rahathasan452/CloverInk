@@ -8,6 +8,8 @@ export type RedactMode = 'blur' | 'pixelate' | 'solid';
 
 export type EraserMode = 'stroke' | 'partial';
 
+export type PaperTemplate = 'blank' | 'lined' | 'grid' | 'dot-grid' | 'cornell';
+
 export type ToolType =
   | 'pen'
   | 'highlighter'
@@ -28,6 +30,22 @@ export type SaveMode = 'annotated-copy' | 'smart-overwrite' | 'permanent-overwri
 export type OpenMode = 'tab' | 'modal';
 
 export type SaveLocationMode = 'obsidian-default' | 'same-folder' | 'custom';
+
+export interface PenPreset {
+  id: string;
+  label: string;
+  tool: 'pen' | 'highlighter';
+  penType: PenType;
+  color: string;
+  size: number;
+}
+
+export const DEFAULT_PEN_PRESETS: PenPreset[] = [
+  { id: 'preset-1', label: 'Black ink', tool: 'pen', penType: 'ink', color: '#111827', size: 4 },
+  { id: 'preset-2', label: 'Red ink', tool: 'pen', penType: 'ink', color: '#ef4444', size: 4 },
+  { id: 'preset-3', label: 'Blue ballpoint', tool: 'pen', penType: 'ballpoint', color: '#3b82f6', size: 3 },
+  { id: 'preset-4', label: 'Yellow highlighter', tool: 'highlighter', penType: 'highlighter', color: '#fde047', size: 6 },
+];
 
 export interface StrokeElement {
   id: string;
@@ -116,6 +134,11 @@ export interface CloverInkDocument {
   height: number;
   backgroundColor: string;
   adaptToTheme: boolean;
+  paperTemplate?: PaperTemplate;
+  exportTemplate?: boolean;
+  imageRotation?: 0 | 90 | 180 | 270;
+  flipX?: boolean;
+  flipY?: boolean;
   margins: Margins;
   crop?: CropRect;
   sourceImagePath?: string;
@@ -134,6 +157,11 @@ export interface CloverInkSettings {
   backupFolder: string;
   defaultPenOnlyMode: boolean;
   defaultAdaptToTheme: boolean;
+  defaultPaperTemplate: PaperTemplate;
+  defaultExportTemplate: boolean;
+  autoExpandCanvas: boolean;
+  drawAndHoldSnap: boolean;
+  penPresets: PenPreset[];
   toolbarPosition: 'top' | 'bottom';
   showImageHoverButton: boolean;
   simplificationTolerance: number;
@@ -148,6 +176,11 @@ export const DEFAULT_SETTINGS: CloverInkSettings = {
   backupFolder: '.cloverink/originals',
   defaultPenOnlyMode: true,
   defaultAdaptToTheme: true,
+  defaultPaperTemplate: 'dot-grid',
+  defaultExportTemplate: false,
+  autoExpandCanvas: true,
+  drawAndHoldSnap: true,
+  penPresets: DEFAULT_PEN_PRESETS.map((p) => ({ ...p })),
   toolbarPosition: 'top',
   showImageHoverButton: true,
   simplificationTolerance: 0.4,
@@ -165,7 +198,9 @@ export function createEmptyDocument(
   kind: 'note' | 'image-annotation',
   width = 1200,
   height = 900,
-  adaptToTheme = true
+  adaptToTheme = true,
+  paperTemplate: PaperTemplate = 'dot-grid',
+  exportTemplate = false
 ): CloverInkDocument {
   const now = Date.now();
   return {
@@ -176,6 +211,8 @@ export function createEmptyDocument(
     height,
     backgroundColor: 'transparent',
     adaptToTheme: kind === 'note' ? adaptToTheme : false,
+    paperTemplate: kind === 'note' ? paperTemplate : 'blank',
+    exportTemplate: kind === 'note' ? exportTemplate : false,
     margins: { top: 0, right: 0, bottom: 0, left: 0 },
     elements: [],
     createdAt: now,

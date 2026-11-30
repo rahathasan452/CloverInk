@@ -88,6 +88,7 @@ export class CloverInkView extends ItemView {
         settings: this.plugin.settings,
         storage: this.plugin.storage,
         disposeImage: loaded.dispose,
+        onSaveSettings: () => this.plugin.saveSettings(),
         onSaved: (savedFile) => {
           this.filePath = savedFile.path;
           this.refreshTabHeader();
@@ -101,7 +102,9 @@ export class CloverInkView extends ItemView {
         'note',
         1200,
         900,
-        this.plugin.settings.defaultAdaptToTheme
+        this.plugin.settings.defaultAdaptToTheme,
+        this.plugin.settings.defaultPaperTemplate,
+        this.plugin.settings.defaultExportTemplate
       );
       this.editor = new CloverCanvasEditor({
         app: this.app,
@@ -112,6 +115,7 @@ export class CloverInkView extends ItemView {
         sourceNotePath: this.sourceNotePath,
         settings: this.plugin.settings,
         storage: this.plugin.storage,
+        onSaveSettings: () => this.plugin.saveSettings(),
         onSaved: (savedFile) => {
           this.filePath = savedFile.path;
           this.refreshTabHeader();

@@ -1,6 +1,12 @@
-import { App, PluginSettingTab, Setting } from 'obsidian';
+import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import type CloverInkPlugin from './main';
-import { OpenMode, SaveLocationMode, SaveMode } from './types';
+import { OpenMode, PaperTemplate, SaveLocationMode, SaveMode } from './types';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export class CloverInkSettingTab extends PluginSettingTab {
   plugin: CloverInkPlugin;
@@ -14,7 +20,7 @@ export class CloverInkSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
-    containerEl.createEl('h2', { text: 'CloverInk Settings' });
+    new Setting(containerEl).setName('Editor').setHeading();
 
     new Setting(containerEl)
       .setName('Default editor mode')
@@ -29,6 +35,127 @@ export class CloverInkSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           })
       );
+
+    new Setting(containerEl)
+      .setName('Toolbar position')
+      .setDesc('Place the editor toolbar at the top or bottom (bottom is easier to reach on tablets and phones).')
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption('top', 'Top')
+          .addOption('bottom', 'Bottom')
+          .setValue(this.plugin.settings.toolbarPosition)
+          .onChange(async (value) => {
+            this.plugin.settings.toolbarPosition = value as 'top' | 'bottom';
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Show annotate button on images')
+      .setDesc('Show floating draw and expand buttons on images in reading view and live preview.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.showImageHoverButton)
+          .onChange(async (value) => {
+            this.plugin.settings.showImageHoverButton = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl).setName('Stylus and canvas').setHeading();
+
+    new Setting(containerEl)
+      .setName('Default stylus-only palm rejection')
+      .setDesc('When enabled, only stylus or mouse draws while fingers pan and pinch-zoom.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.defaultPenOnlyMode)
+          .onChange(async (value) => {
+            this.plugin.settings.defaultPenOnlyMode = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Draw and hold smart shape snap')
+      .setDesc('Hold the pen still at the end of a stroke to snap rough lines, arrows, rectangles, or circles into clean shapes.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.drawAndHoldSnap)
+          .onChange(async (value) => {
+            this.plugin.settings.drawAndHoldSnap = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Auto-expand handwritten canvas')
+      .setDesc('Automatically grow handwritten note pages when writing near the right or bottom edge.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.autoExpandCanvas)
+          .onChange(async (value) => {
+            this.plugin.settings.autoExpandCanvas = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Default paper template')
+      .setDesc('Background guide pattern used when creating new handwritten notes.')
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption('dot-grid', 'Dot grid')
+          .addOption('lined', 'Lined')
+          .addOption('grid', 'Square grid')
+          .addOption('cornell', 'Cornell notes')
+          .addOption('blank', 'Blank')
+          .setValue(this.plugin.settings.defaultPaperTemplate)
+          .onChange(async (value) => {
+            this.plugin.settings.defaultPaperTemplate = value as PaperTemplate;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Export paper template in saved SVG')
+      .setDesc('Include background template lines inside exported handwritten SVG notes by default.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.defaultExportTemplate)
+          .onChange(async (value) => {
+            this.plugin.settings.defaultExportTemplate = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Auto dark and light mode ink adaptation')
+      .setDesc('Adapt handwritten note ink polarity when Obsidian switches between light and dark themes.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.defaultAdaptToTheme)
+          .onChange(async (value) => {
+            this.plugin.settings.defaultAdaptToTheme = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Stroke simplification tolerance')
+      .setDesc('Higher values reduce file size for sync; 0 keeps every raw pointer point (default: 0.4 px).')
+      .addSlider((slider) =>
+        slider
+          .setLimits(0, 1.5, 0.1)
+          .setValue(this.plugin.settings.simplificationTolerance)
+          .setDynamicTooltip()
+          .onChange(async (value) => {
+            this.plugin.settings.simplificationTolerance = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl).setName('Storage and backups').setHeading();
 
     new Setting(containerEl)
       .setName('Default image save mode')
@@ -60,11 +187,11 @@ export class CloverInkSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Save location for new notes and copies')
-      .setDesc('Where new handwritten notes (.svg) and annotated image copies (.png) are created.')
+      .setDesc('Where new handwritten notes and annotated image copies are created.')
       .addDropdown((dropdown) =>
         dropdown
           .addOption('obsidian-default', 'Obsidian default attachment folder')
-          .addOption('same-folder', 'Same folder as active note / source image')
+          .addOption('same-folder', 'Same folder as active note or source image')
           .addOption('custom', 'Custom vault folder')
           .setValue(this.plugin.settings.saveLocationMode)
           .onChange(async (value) => {
@@ -91,7 +218,7 @@ export class CloverInkSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Smart overwrite backup folder')
-      .setDesc('Hidden folder storing untouched original images when using Smart Overwrite.')
+      .setDesc('Hidden folder storing untouched original images when using smart overwrite.')
       .addText((text) =>
         text
           .setPlaceholder('.cloverink/originals')
@@ -102,68 +229,29 @@ export class CloverInkSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
-      .setName('Default Stylus-Only palm rejection')
-      .setDesc('When enabled, only stylus/mouse draws while fingers pan and pinch-zoom.')
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.defaultPenOnlyMode)
-          .onChange(async (value) => {
-            this.plugin.settings.defaultPenOnlyMode = value;
-            await this.plugin.saveSettings();
-          })
-      );
+    const backupSetting = new Setting(containerEl)
+      .setName('Orphaned original backups')
+      .setDesc('Scanning backup folder...');
 
-    new Setting(containerEl)
-      .setName('Auto Dark/Light mode ink adaptation')
-      .setDesc('Adapt handwritten note (.svg) ink polarity when Obsidian switches between light and dark themes.')
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.defaultAdaptToTheme)
-          .onChange(async (value) => {
-            this.plugin.settings.defaultAdaptToTheme = value;
-            await this.plugin.saveSettings();
-          })
+    void this.plugin.storage.inspectBackups().then((info) => {
+      backupSetting.setDesc(
+        `Stored backups: ${info.totalFiles} (${formatBytes(info.totalBytes)}). Orphaned unreferenced backups: ${info.orphanPaths.length}.`
       );
+    });
 
-    new Setting(containerEl)
-      .setName('Toolbar position')
-      .setDesc('Place the editor toolbar at the top or bottom (bottom is easier to reach on tablets/phones).')
-      .addDropdown((dropdown) =>
-        dropdown
-          .addOption('top', 'Top')
-          .addOption('bottom', 'Bottom')
-          .setValue(this.plugin.settings.toolbarPosition)
-          .onChange(async (value) => {
-            this.plugin.settings.toolbarPosition = value as 'top' | 'bottom';
-            await this.plugin.saveSettings();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName('Show Annotate button on images')
-      .setDesc('Show a subtle floating Annotate/Edit button on images in Reading View and Live Preview.')
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.showImageHoverButton)
-          .onChange(async (value) => {
-            this.plugin.settings.showImageHoverButton = value;
-            await this.plugin.saveSettings();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName('Stroke simplification tolerance')
-      .setDesc('Higher values reduce file size for sync; 0 keeps every raw pointer point (default: 0.4 px).')
-      .addSlider((slider) =>
-        slider
-          .setLimits(0, 1.5, 0.1)
-          .setValue(this.plugin.settings.simplificationTolerance)
-          .setDynamicTooltip()
-          .onChange(async (value) => {
-            this.plugin.settings.simplificationTolerance = value;
-            await this.plugin.saveSettings();
-          })
-      );
+    backupSetting.addButton((btn) =>
+      btn.setButtonText('Clean orphaned backups').onClick(async () => {
+        const res = await this.plugin.storage.purgeOrphanedBackups();
+        new Notice(
+          res.removedCount > 0
+            ? `Removed ${res.removedCount} orphaned backup(s) (${formatBytes(res.freedBytes)} freed).`
+            : 'No orphaned backups found.'
+        );
+        const updated = await this.plugin.storage.inspectBackups();
+        backupSetting.setDesc(
+          `Stored backups: ${updated.totalFiles} (${formatBytes(updated.totalBytes)}). Orphaned unreferenced backups: ${updated.orphanPaths.length}.`
+        );
+      })
+    );
   }
 }

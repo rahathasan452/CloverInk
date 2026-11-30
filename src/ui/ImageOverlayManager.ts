@@ -1,13 +1,23 @@
 import { App, MarkdownPostProcessorContext, TFile, setIcon } from 'obsidian';
 import type CloverInkPlugin from '../main';
 import { isAdaptiveCloverSvg } from '../storage/svgCodec';
+import { CloverCanvasEditor } from './CloverCanvasEditor';
 
 const SUPPORTED_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg']);
+
+interface ActiveInlineSession {
+  editor: CloverCanvasEditor;
+  hostEl: HTMLElement;
+  imgEl: HTMLImageElement | null;
+  actionsEl: HTMLElement | null;
+  file: TFile;
+}
 
 export class ImageOverlayManager {
   private app: App;
   private plugin: CloverInkPlugin;
   private svgAdaptCache = new Map<string, { mtime: number; adaptive: boolean }>();
+  private activeInline = new Map<HTMLElement, ActiveInlineSession>();
   private observer: MutationObserver | null = null;
   private scanTimer: number | null = null;
 
@@ -75,6 +85,10 @@ export class ImageOverlayManager {
   }
 
   private async enhanceEmbedElement(embedEl: HTMLElement, sourcePath: string): Promise<void> {
+    if (this.activeInline.has(embedEl)) {
+      return;
+    }
+
     const srcAttr = embedEl.getAttribute('src') || '';
     const imgEl = embedEl.querySelector('img');
     const file =
@@ -94,35 +108,151 @@ export class ImageOverlayManager {
     }
 
     embedEl.addClass('cloverink-embed-host');
-    if (embedEl.querySelector('.cloverink-img-btn')) {
+    if (embedEl.querySelector('.cloverink-img-actions')) {
       return;
     }
 
-    const btn = embedEl.createEl('button', {
+    const actions = embedEl.createDiv({ cls: 'cloverink-img-actions' });
+
+    const inlineBtn = actions.createEl('button', {
       cls: 'cloverink-img-btn',
       attr: {
         type: 'button',
-        title: file.extension.toLowerCase() === 'svg' ? 'Edit in CloverInk' : 'Annotate in CloverInk',
+        title: 'Draw inline in note',
       },
     });
-    setIcon(btn, 'pen-tool');
-    btn.createSpan({ text: file.extension.toLowerCase() === 'svg' ? 'Edit' : 'Annotate' });
-
-    btn.addEventListener('click', (e) => {
+    setIcon(inlineBtn, 'pen-tool');
+    inlineBtn.createSpan({ text: 'Draw' });
+    inlineBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      void this.plugin.openCloverEditor(file, sourcePath || this.app.workspace.getActiveFile()?.path);
+      void this.openInlineEditor(
+        embedEl,
+        file,
+        sourcePath || this.app.workspace.getActiveFile()?.path
+      );
     });
+
+    const expandBtn = actions.createEl('button', {
+      cls: 'cloverink-img-btn',
+      attr: {
+        type: 'button',
+        title: file.extension.toLowerCase() === 'svg' ? 'Edit in full editor' : 'Annotate in full editor',
+      },
+    });
+    setIcon(expandBtn, 'maximize-2');
+    expandBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      void this.plugin.openCloverEditor(
+        file,
+        sourcePath || this.app.workspace.getActiveFile()?.path
+      );
+    });
+  }
+
+  async openInlineEditor(
+    embedEl: HTMLElement,
+    file: TFile,
+    sourcePath?: string
+  ): Promise<void> {
+    if (this.activeInline.has(embedEl)) return;
+
+    const loaded = await this.plugin.storage.loadFromFile(file);
+    const imgEl = embedEl.querySelector('img');
+    const actionsEl = embedEl.querySelector('.cloverink-img-actions') as HTMLElement | null;
+
+    if (imgEl) imgEl.addClass('cloverink-hidden-img');
+    if (actionsEl) actionsEl.addClass('cloverink-hidden-img');
+
+    const hostEl = embedEl.createDiv({ cls: 'cloverink-inline-host' });
+    // Prevent CodeMirror / Obsidian embed click handlers from stealing pointer events
+    hostEl.addEventListener('mousedown', (e) => e.stopPropagation());
+    hostEl.addEventListener('click', (e) => e.stopPropagation());
+
+    let currentFile = file;
+
+    const editor = new CloverCanvasEditor({
+      app: this.app,
+      containerEl: hostEl,
+      doc: loaded.doc,
+      baseImage: loaded.baseImage,
+      targetFile: file,
+      sourceNotePath: sourcePath,
+      settings: this.plugin.settings,
+      storage: this.plugin.storage,
+      inlineMode: true,
+      disposeImage: loaded.dispose,
+      onSaveSettings: () => this.plugin.saveSettings(),
+      onSaved: (savedFile) => {
+        currentFile = savedFile;
+        this.invalidateCache(savedFile.path);
+      },
+      onExpandToFullEditor: () => {
+        this.closeInlineEditor(embedEl);
+        void this.plugin.openCloverEditor(currentFile, sourcePath);
+      },
+      onCloseRequest: () => {
+        this.closeInlineEditor(embedEl);
+      },
+    });
+
+    this.activeInline.set(embedEl, {
+      editor,
+      hostEl,
+      imgEl,
+      actionsEl,
+      file: currentFile,
+    });
+  }
+
+  closeInlineEditor(embedEl: HTMLElement): void {
+    const session = this.activeInline.get(embedEl);
+    if (!session) return;
+
+    session.editor.destroy();
+    session.hostEl.remove();
+    if (session.imgEl) {
+      session.imgEl.removeClass('cloverink-hidden-img');
+      const resPath = this.app.vault.getResourcePath(session.file);
+      const sep = resPath.includes('?') ? '&' : '?';
+      session.imgEl.src = `${resPath}${sep}clover=${Date.now()}`;
+      void this.applyAdaptiveSvgClass(session.imgEl, session.file);
+    }
+    if (session.actionsEl) {
+      session.actionsEl.removeClass('cloverink-hidden-img');
+    }
+    this.activeInline.delete(embedEl);
+  }
+
+  async activateInlineEditorForFile(filePath: string): Promise<boolean> {
+    const file = this.app.vault.getFileByPath(filePath);
+    if (!file) return false;
+
+    const activePath = this.app.workspace.getActiveFile()?.path || '';
+    const embeds = document.querySelectorAll('.image-embed');
+    for (const el of Array.from(embeds)) {
+      if (!(el instanceof HTMLElement)) continue;
+      const srcAttr = el.getAttribute('src') || '';
+      const imgEl = el.querySelector('img');
+      const resolved =
+        this.resolveImageFile(srcAttr, activePath) ||
+        (imgEl ? this.resolveImageFile(imgEl.getAttribute('alt') || '', activePath) : null);
+      if (resolved && resolved.path === file.path) {
+        await this.openInlineEditor(el, file, activePath);
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return true;
+      }
+    }
+    return false;
   }
 
   private resolveImageFile(linkOrSrc: string, sourcePath: string): TFile | null {
     if (!linkOrSrc) return null;
-    // Direct vault linktext
     const clean = linkOrSrc.split('|')[0].split('#')[0].trim();
     const byLink = this.app.metadataCache.getFirstLinkpathDest(clean, sourcePath);
     if (byLink instanceof TFile) return byLink;
 
-    // Fallback by path
     const byPath = this.app.vault.getFileByPath(clean);
     if (byPath instanceof TFile) return byPath;
 
@@ -154,6 +284,12 @@ export class ImageOverlayManager {
   }
 
   destroy(): void {
+    for (const [embedEl, session] of Array.from(this.activeInline.entries())) {
+      if (session.editor.isDirty()) {
+        void session.editor.saveNow();
+      }
+      this.closeInlineEditor(embedEl);
+    }
     this.observer?.disconnect();
     this.observer = null;
     if (this.scanTimer !== null) {
