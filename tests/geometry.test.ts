@@ -9,7 +9,12 @@ import {
   translateElement,
 } from '../src/engine/geometry';
 import { HistoryManager } from '../src/engine/history';
-import { PointTuple, StrokeElement } from '../src/types';
+import {
+  DEFAULT_TOOLBAR_ITEMS,
+  PointTuple,
+  StrokeElement,
+  normalizeToolbarItems,
+} from '../src/types';
 
 describe('geometry & history', () => {
   it('simplifies collinear points while preserving pressure', () => {
@@ -141,5 +146,18 @@ describe('geometry & history', () => {
     ];
     const unchanged = straightenHighlighterPoints(curvedPts);
     expect(unchanged).toBe(curvedPts);
+  });
+
+  it('normalizes editable toolbar items while preserving custom order and dropping unknown IDs', () => {
+    const custom = [
+      { id: 'ocr' as const, visible: true },
+      { id: 'badge' as unknown as 'pen', visible: true },
+      { id: 'pen' as const, visible: false },
+    ];
+    const normalized = normalizeToolbarItems(custom);
+    expect(normalized[0]).toEqual({ id: 'ocr', visible: true });
+    expect(normalized[1]).toEqual({ id: 'pen', visible: false });
+    expect(normalized.some((i) => (i.id as string) === 'badge')).toBe(false);
+    expect(normalized).toHaveLength(DEFAULT_TOOLBAR_ITEMS.length);
   });
 });

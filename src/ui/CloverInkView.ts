@@ -175,6 +175,10 @@ export class CloverInkView extends ItemView {
     this.editor?.openOcrModal();
   }
 
+  refreshToolbar(): void {
+    this.editor?.refreshToolbar();
+  }
+
   updateRenamedSourcePath(oldPath: string, newPath: string): void {
     if (this.filePath === oldPath) {
       this.filePath = newPath;

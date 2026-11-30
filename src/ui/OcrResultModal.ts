@@ -28,9 +28,9 @@ export class OcrResultModal extends Modal {
     contentEl.empty();
     contentEl.addClass('cloverink-ocr-modal');
 
-    contentEl.createEl('h3', { text: 'Handwriting OCR and search transcript' });
+    contentEl.createEl('h3', { text: 'OCR text recognition (image and handwriting)' });
     contentEl.createEl('p', {
-      text: 'Recognized text is saved inside document metadata and optionally indexed as a hidden %% comment beneath your embed for Obsidian global search.',
+      text: 'Recognized text can be inserted directly under the image in your Markdown note or saved as a hidden %% search comment beneath the embed.',
       cls: 'cloverink-ocr-desc',
     });
 
@@ -72,7 +72,7 @@ export class OcrResultModal extends Modal {
     });
 
     if (this.opts.onInsertIntoNote) {
-      const insertBtn = footer.createEl('button', { text: 'Insert as note text' });
+      const insertBtn = footer.createEl('button', { text: 'Insert under image in note' });
       insertBtn.addEventListener('click', () => {
         void (async () => {
           const val = this.textarea.value.trim();
@@ -81,13 +81,13 @@ export class OcrResultModal extends Modal {
             return;
           }
           await this.opts.onInsertIntoNote?.(val);
-          new Notice('Inserted transcript into note.');
+          new Notice('Inserted OCR text under image in note.');
         })();
       });
     }
 
     const saveBtn = footer.createEl('button', {
-      text: 'Save to search index',
+      text: 'Save hidden search comment',
       cls: 'mod-cta',
     });
     saveBtn.addEventListener('click', () => {

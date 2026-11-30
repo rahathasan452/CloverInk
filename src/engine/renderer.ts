@@ -607,7 +607,7 @@ export async function exportDocumentToRasterBuffer(
 export async function exportDocumentForOcrBase64(
   doc: CloverInkDocument,
   baseImage: HTMLImageElement | null,
-  maxDimension = 1600
+  maxDimension = 2400
 ): Promise<string> {
   const fullSize = getDocumentCanvasSize(doc);
   let rx = 0;
@@ -644,9 +644,11 @@ export async function exportDocumentForOcrBase64(
     throw new Error('Could not acquire 2D canvas context for OCR export.');
   }
 
-  // Opaque white surface ensures clean contrast for handwriting OCR
+  // Opaque white surface and crisp resampling keep both embedded image text and handwriting readable
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, outW, outH);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   ctx.save();
   ctx.scale(scale, scale);

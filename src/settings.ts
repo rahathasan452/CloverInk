@@ -1,17 +1,20 @@
-import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
+import { App, Notice, PluginSettingTab, Setting, SettingDefinitionItem } from 'obsidian';
 import type CloverInkPlugin from './main';
 import {
   clearOfflineOcrCache,
   ensureOfflineOcrAssets,
+  getOcrCacheDir,
   getOfflineOcrCacheInfo,
 } from './ocr/offlineOcr';
 import {
+  DEFAULT_TOOLBAR_ITEMS,
   OcrProvider,
   OpenMode,
   PaperTemplate,
-  PointerStyle,
   SaveLocationMode,
   SaveMode,
+  TOOLBAR_ITEM_LABELS,
+  normalizeToolbarItems,
 } from './types';
 
 function formatBytes(bytes: number): string {
@@ -28,7 +31,545 @@ export class CloverInkSettingTab extends PluginSettingTab {
     this.plugin = plugin;
   }
 
+  private refreshDeclarativeTab(): void {
+    const tabWithUpdate = this as unknown as { update?: () => void };
+    if (typeof tabWithUpdate.update === 'function') {
+      tabWithUpdate.update();
+    }
+  }
+
+  private moveToolbarItem(index: number, delta: number): void {
+    const items = normalizeToolbarItems(this.plugin.settings.toolbarItems);
+    const nextIdx = index + delta;
+    if (nextIdx < 0 || nextIdx >= items.length) return;
+    const [moved] = items.splice(index, 1);
+    items.splice(nextIdx, 0, moved);
+    this.plugin.settings.toolbarItems = items;
+    void this.plugin.saveSettings();
+  }
+
+  private renderBackupManagementRow(setting: Setting): void {
+    setting
+      .setName('Orphaned original backups')
+      .setDesc('Scanning backup folder...');
+
+    void this.plugin.storage.inspectBackups().then((info) => {
+      setting.setDesc(
+        `Stored backups: ${info.totalFiles} (${formatBytes(info.totalBytes)}). Orphaned unreferenced backups: ${info.orphanPaths.length}.`
+      );
+    });
+
+    setting.addButton((btn) =>
+      btn.setButtonText('Clean orphaned backups').onClick(() => {
+        void (async () => {
+          const res = await this.plugin.storage.purgeOrphanedBackups();
+          new Notice(
+            res.removedCount > 0
+              ? `Removed ${res.removedCount} orphaned backup(s) (${formatBytes(res.freedBytes)} freed).`
+              : 'No orphaned backups found.'
+          );
+          const updated = await this.plugin.storage.inspectBackups();
+          setting.setDesc(
+            `Stored backups: ${updated.totalFiles} (${formatBytes(updated.totalBytes)}). Orphaned unreferenced backups: ${updated.orphanPaths.length}.`
+          );
+        })();
+      })
+    );
+  }
+
+  private renderOfflineCacheRow(setting: Setting): void {
+    const cacheDir = getOcrCacheDir(this.app);
+    setting
+      .setName('Offline OCR model cache')
+      .setDesc(`Checking cached files in ${cacheDir}...`);
+
+    void getOfflineOcrCacheInfo(this.app, this.plugin.settings.ocrOfflineLang).then((info) => {
+      setting.setDesc(
+        info.cached
+          ? `Cached in ${cacheDir} (${formatBytes(info.totalBytes)}). Works 100% offline.`
+          : `Not downloaded yet (${formatBytes(info.totalBytes)} cached in ${cacheDir}). Downloads automatically on first OCR run.`
+      );
+    });
+
+    setting
+      .addButton((btn) =>
+        btn.setButtonText('Download model').onClick(() => {
+          void (async () => {
+            btn.setDisabled(true);
+            try {
+              await ensureOfflineOcrAssets(
+                this.app,
+                this.plugin.settings.ocrOfflineLang,
+                (msg) => {
+                  setting.setDesc(msg);
+                }
+              );
+              const updated = await getOfflineOcrCacheInfo(
+                this.app,
+                this.plugin.settings.ocrOfflineLang
+              );
+              setting.setDesc(
+                `Cached in ${cacheDir} (${formatBytes(updated.totalBytes)}). Works 100% offline.`
+              );
+              new Notice('Offline OCR model downloaded and cached.');
+            } catch (err) {
+              new Notice(
+                `Download failed: ${err instanceof Error ? err.message : String(err)}`
+              );
+            } finally {
+              btn.setDisabled(false);
+            }
+          })();
+        })
+      )
+      .addButton((btn) =>
+        btn.setButtonText('Clear cache').onClick(() => {
+          void (async () => {
+            await clearOfflineOcrCache(this.app);
+            setting.setDesc(`Offline OCR cache cleared in ${cacheDir} (0 B).`);
+            new Notice('Cleared offline OCR cache.');
+          })();
+        })
+      );
+  }
+
+  getControlValue(key: string): unknown {
+    return (this.plugin.settings as unknown as Record<string, unknown>)[key];
+  }
+
+  async setControlValue(key: string, value: unknown): Promise<void> {
+    const settingsObj = this.plugin.settings as unknown as Record<string, unknown>;
+    let needsRefresh = false;
+
+    if (key === 'annotatedCopySuffix' && typeof value === 'string') {
+      settingsObj[key] = value.trim() || '-annotated';
+    } else if (key === 'customSaveFolder' && typeof value === 'string') {
+      settingsObj[key] = value.trim() || 'CloverInk';
+    } else if (key === 'backupFolder' && typeof value === 'string') {
+      settingsObj[key] = value.trim() || '.cloverink/originals';
+    } else if (key === 'ocrOfflineLang' && typeof value === 'string') {
+      settingsObj[key] = value.trim() || 'eng';
+      needsRefresh = true;
+    } else if (key === 'ocrEndpoint' && typeof value === 'string') {
+      settingsObj[key] = value.trim() || 'https://api.openai.com/v1/chat/completions';
+    } else if (key === 'ocrModel' || key === 'ocrLanguageHint') {
+      settingsObj[key] = typeof value === 'string' ? value.trim() : value;
+    } else if (key === 'ocrProvider') {
+      const nextProvider = value as OcrProvider;
+      this.plugin.settings.ocrProvider = nextProvider;
+      if (nextProvider === 'gemini' && this.plugin.settings.ocrModel === 'gpt-4o-mini') {
+        this.plugin.settings.ocrModel = 'gemini-2.5-flash';
+      } else if (
+        nextProvider === 'openai-compatible' &&
+        this.plugin.settings.ocrModel === 'gemini-2.5-flash'
+      ) {
+        this.plugin.settings.ocrModel = 'gpt-4o-mini';
+      }
+      needsRefresh = true;
+    } else if (key === 'saveLocationMode') {
+      this.plugin.settings.saveLocationMode = value as SaveLocationMode;
+      needsRefresh = true;
+    } else {
+      settingsObj[key] = value;
+    }
+
+    await this.plugin.saveSettings();
+    if (needsRefresh) {
+      this.refreshDeclarativeTab();
+    }
+  }
+
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    const toolbarItems = normalizeToolbarItems(this.plugin.settings.toolbarItems);
+
+    return [
+      {
+        type: 'group',
+        heading: 'Editor',
+        items: [
+          {
+            name: 'Default editor mode',
+            desc: 'Choose whether CloverInk opens in a workspace tab or an overlay popup modal.',
+            control: {
+              type: 'dropdown',
+              key: 'defaultOpenMode',
+              options: {
+                tab: 'Workspace tab (fullscreen on mobile)',
+                modal: 'Overlay modal popup',
+              },
+            },
+          },
+          {
+            name: 'Toolbar position',
+            desc: 'Place the editor toolbar at the top or bottom (bottom is easier to reach on tablets and phones).',
+            control: {
+              type: 'dropdown',
+              key: 'toolbarPosition',
+              options: {
+                top: 'Top',
+                bottom: 'Bottom',
+              },
+            },
+          },
+          {
+            name: 'Show annotate button on images',
+            desc: 'Show floating draw and expand buttons on images in reading view and live preview.',
+            control: {
+              type: 'toggle',
+              key: 'showImageHoverButton',
+            },
+          },
+        ],
+      },
+      {
+        type: 'list',
+        heading: 'Toolbar layout',
+        extraButtons: [
+          (btn) =>
+            btn
+              .setIcon('rotate-ccw')
+              .setTooltip('Reset toolbar order')
+              .onClick(() => {
+                this.plugin.settings.toolbarItems = DEFAULT_TOOLBAR_ITEMS.map((item) => ({
+                  ...item,
+                }));
+                void this.plugin.saveSettings().then(() => {
+                  this.refreshDeclarativeTab();
+                  new Notice('Reset toolbar layout to defaults.');
+                });
+              }),
+        ],
+        onReorder: (oldIndex, newIndex) => {
+          const items = normalizeToolbarItems(this.plugin.settings.toolbarItems);
+          if (
+            oldIndex < 0 ||
+            oldIndex >= items.length ||
+            newIndex < 0 ||
+            newIndex >= items.length
+          ) {
+            return;
+          }
+          const [moved] = items.splice(oldIndex, 1);
+          items.splice(newIndex, 0, moved);
+          this.plugin.settings.toolbarItems = items;
+          void this.plugin.saveSettings().then(() => {
+            this.refreshDeclarativeTab();
+          });
+        },
+        items: toolbarItems.map((item, idx) => ({
+          name: TOOLBAR_ITEM_LABELS[item.id],
+          desc: item.visible
+            ? 'Shown on the 1-line floating toolbar'
+            : 'Placed inside the ... More menu',
+          render: (setting) => {
+            setting
+              .addExtraButton((btn) =>
+                btn
+                  .setIcon('arrow-up')
+                  .setTooltip('Move earlier')
+                  .setDisabled(idx === 0)
+                  .onClick(() => {
+                    this.moveToolbarItem(idx, -1);
+                    this.refreshDeclarativeTab();
+                  })
+              )
+              .addExtraButton((btn) =>
+                btn
+                  .setIcon('arrow-down')
+                  .setTooltip('Move later')
+                  .setDisabled(idx === toolbarItems.length - 1)
+                  .onClick(() => {
+                    this.moveToolbarItem(idx, 1);
+                    this.refreshDeclarativeTab();
+                  })
+              )
+              .addToggle((toggle) =>
+                toggle.setValue(item.visible).onChange((visible) => {
+                  const list = normalizeToolbarItems(this.plugin.settings.toolbarItems);
+                  if (list[idx]) {
+                    list[idx] = { ...list[idx], visible };
+                    this.plugin.settings.toolbarItems = list;
+                    void this.plugin.saveSettings().then(() => {
+                      this.refreshDeclarativeTab();
+                    });
+                  }
+                })
+              );
+          },
+        })),
+      },
+      {
+        type: 'group',
+        heading: 'Stylus and canvas',
+        items: [
+          {
+            name: 'Default stylus-only palm rejection',
+            desc: 'When enabled, only stylus or mouse draws while fingers pan and pinch-zoom.',
+            control: {
+              type: 'toggle',
+              key: 'defaultPenOnlyMode',
+            },
+          },
+          {
+            name: 'Ruler-straight highlighter snap',
+            desc: 'Automatically straighten horizontal or vertical highlighter strokes.',
+            control: {
+              type: 'toggle',
+              key: 'straightHighlighter',
+            },
+          },
+          {
+            name: 'Scribble-to-erase gesture',
+            desc: 'Rapidly scribble back and forth over ink strokes to erase them without switching tools.',
+            control: {
+              type: 'toggle',
+              key: 'scribbleToErase',
+            },
+          },
+          {
+            name: 'Draw and hold smart shape snap',
+            desc: 'Hold the pen still at the end of a stroke to snap rough lines, arrows, rectangles, or circles into clean shapes.',
+            control: {
+              type: 'toggle',
+              key: 'drawAndHoldSnap',
+            },
+          },
+          {
+            name: 'Auto-expand canvas and image margins',
+            desc: 'Automatically grow handwritten pages or image margins when writing near the edges.',
+            control: {
+              type: 'toggle',
+              key: 'autoExpandCanvas',
+            },
+          },
+          {
+            name: 'Default paper template',
+            desc: 'Background guide pattern used when creating new handwritten notes.',
+            control: {
+              type: 'dropdown',
+              key: 'defaultPaperTemplate',
+              options: {
+                'dot-grid': 'Dot grid',
+                lined: 'Lined',
+                grid: 'Square grid',
+                cornell: 'Cornell notes',
+                blank: 'Blank',
+              },
+            },
+          },
+          {
+            name: 'Export paper template in saved SVG',
+            desc: 'Include background template lines inside exported handwritten SVG notes by default.',
+            control: {
+              type: 'toggle',
+              key: 'defaultExportTemplate',
+            },
+          },
+          {
+            name: 'Auto dark and light mode ink adaptation',
+            desc: 'Adapt handwritten note ink polarity when Obsidian switches between light and dark themes.',
+            control: {
+              type: 'toggle',
+              key: 'defaultAdaptToTheme',
+            },
+          },
+          {
+            name: 'Stroke simplification tolerance',
+            desc: 'Higher values reduce file size for sync; 0 keeps every raw pointer point (default: 0.4 px).',
+            control: {
+              type: 'slider',
+              key: 'simplificationTolerance',
+              min: 0,
+              max: 1.5,
+              step: 0.1,
+            },
+          },
+        ],
+      },
+      {
+        type: 'group',
+        heading: 'Storage and backups',
+        items: [
+          {
+            name: 'Default image save mode',
+            desc: 'How annotated images are saved by default when pressing Save.',
+            control: {
+              type: 'dropdown',
+              key: 'defaultSaveMode',
+              options: {
+                'annotated-copy': 'Annotated copy (non-destructive, keeps original)',
+                'smart-overwrite': 'Smart overwrite (backs up original, keeps strokes editable)',
+                'permanent-overwrite': 'Permanent bake (destructive, no editable backup)',
+              },
+            },
+          },
+          {
+            name: 'Annotated copy suffix',
+            desc: 'Appended to filenames when saving a non-destructive annotated copy.',
+            control: {
+              type: 'text',
+              key: 'annotatedCopySuffix',
+              placeholder: '-annotated',
+            },
+          },
+          {
+            name: 'Save location for new notes and copies',
+            desc: 'Where new handwritten notes and annotated image copies are created.',
+            control: {
+              type: 'dropdown',
+              key: 'saveLocationMode',
+              options: {
+                'obsidian-default': 'Obsidian default attachment folder',
+                'same-folder': 'Same folder as active note or source image',
+                custom: 'Custom vault folder',
+              },
+            },
+          },
+          {
+            name: 'Custom save folder',
+            desc: 'Vault-relative folder path for new CloverInk files.',
+            visible: () => this.plugin.settings.saveLocationMode === 'custom',
+            control: {
+              type: 'text',
+              key: 'customSaveFolder',
+              placeholder: 'CloverInk',
+            },
+          },
+          {
+            name: 'Smart overwrite backup folder',
+            desc: 'Hidden folder storing untouched original images when using smart overwrite.',
+            control: {
+              type: 'text',
+              key: 'backupFolder',
+              placeholder: '.cloverink/originals',
+            },
+          },
+          {
+            name: 'Orphaned original backups',
+            desc: 'Inspect and remove unused original backups.',
+            render: (setting) => {
+              this.renderBackupManagementRow(setting);
+            },
+          },
+        ],
+      },
+      {
+        type: 'group',
+        heading: 'OCR (image and handwriting)',
+        items: [
+          {
+            name: 'OCR provider',
+            desc: 'Recognizes both printed text inside images and handwritten annotations. Built-in offline OCR caches ~8 MB inside the plugin folder; manual mode makes zero downloads.',
+            control: {
+              type: 'dropdown',
+              key: 'ocrProvider',
+              options: {
+                'offline-builtin': 'Built-in offline OCR (zero API setup)',
+                gemini: 'Google Gemini Vision (API key)',
+                'openai-compatible': 'OpenAI-compatible / Ollama / OpenRouter',
+                manual: 'Manual transcript only (no model)',
+              },
+            },
+          },
+          {
+            name: 'Offline OCR language',
+            desc: 'Tesseract language code(s) separated by + (for example eng, ben, deu, eng+fra, jpn).',
+            visible: () => this.plugin.settings.ocrProvider === 'offline-builtin',
+            control: {
+              type: 'text',
+              key: 'ocrOfflineLang',
+              placeholder: 'eng',
+            },
+          },
+          {
+            name: 'Offline OCR model cache',
+            desc: `Manage offline OCR engine and model files cached in ${getOcrCacheDir(this.app)}.`,
+            visible: () => this.plugin.settings.ocrProvider === 'offline-builtin',
+            render: (setting) => {
+              this.renderOfflineCacheRow(setting);
+            },
+          },
+          {
+            name: 'API endpoint URL',
+            desc: 'Chat completions endpoint (for local Ollama use http://localhost:11434/v1/chat/completions).',
+            visible: () => this.plugin.settings.ocrProvider === 'openai-compatible',
+            control: {
+              type: 'text',
+              key: 'ocrEndpoint',
+              placeholder: 'https://api.openai.com/v1/chat/completions',
+            },
+          },
+          {
+            name: 'Model name',
+            desc: 'Vision model ID (for example gemini-2.5-flash, gpt-4o-mini, or llava).',
+            visible: () =>
+              this.plugin.settings.ocrProvider === 'gemini' ||
+              this.plugin.settings.ocrProvider === 'openai-compatible',
+            control: {
+              type: 'text',
+              key: 'ocrModel',
+              placeholder:
+                this.plugin.settings.ocrProvider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini',
+            },
+          },
+          {
+            name: 'API key',
+            desc: 'Stored locally in Obsidian plugin data; leave blank for keyless local Ollama endpoints.',
+            visible: () =>
+              this.plugin.settings.ocrProvider === 'gemini' ||
+              this.plugin.settings.ocrProvider === 'openai-compatible',
+            render: (setting) => {
+              setting.addText((text) => {
+                text.inputEl.type = 'password';
+                text
+                  .setPlaceholder('Enter API key')
+                  .setValue(this.plugin.settings.ocrApiKey)
+                  .onChange((value) => {
+                    this.plugin.settings.ocrApiKey = value.trim();
+                    void this.plugin.saveSettings();
+                  });
+              });
+            },
+          },
+          {
+            name: 'Language or context hint',
+            desc: 'Optional hint (for example English + math formulas, Bengali, or medical notes).',
+            visible: () =>
+              this.plugin.settings.ocrProvider === 'gemini' ||
+              this.plugin.settings.ocrProvider === 'openai-compatible',
+            control: {
+              type: 'text',
+              key: 'ocrLanguageHint',
+              placeholder: 'Optional language hint',
+            },
+          },
+          {
+            name: 'Write hidden search comment in Markdown',
+            desc: 'Store recognized OCR text inside a hidden %% comment beneath the embed so Obsidian global search indexes it without cluttering notes.',
+            control: {
+              type: 'toggle',
+              key: 'ocrWriteMarkdownComment',
+            },
+          },
+          {
+            name: 'Automatically run OCR on save',
+            desc: 'Opt-in: recognize text automatically when saving notes or annotated images.',
+            control: {
+              type: 'toggle',
+              key: 'ocrAutoRunOnSave',
+            },
+          },
+        ],
+      },
+    ];
+  }
+
+  // Legacy imperative fallback for Obsidian versions prior to 1.13.0
   display(): void {
+    this.renderFallbackSettings();
+  }
+
+  private renderFallbackSettings(): void {
     const { containerEl } = this;
     containerEl.empty();
 
@@ -42,9 +583,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
           .addOption('tab', 'Workspace tab (fullscreen on mobile)')
           .addOption('modal', 'Overlay modal popup')
           .setValue(this.plugin.settings.defaultOpenMode)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.defaultOpenMode = value as OpenMode;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
@@ -56,9 +597,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
           .addOption('top', 'Top')
           .addOption('bottom', 'Bottom')
           .setValue(this.plugin.settings.toolbarPosition)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.toolbarPosition = value as 'top' | 'bottom';
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
@@ -68,11 +609,70 @@ export class CloverInkSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.showImageHoverButton)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.showImageHoverButton = value;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
+
+    new Setting(containerEl)
+      .setName('Toolbar layout')
+      .setHeading()
+      .addExtraButton((btn) =>
+        btn
+          .setIcon('rotate-ccw')
+          .setTooltip('Reset toolbar order')
+          .onClick(() => {
+            this.plugin.settings.toolbarItems = DEFAULT_TOOLBAR_ITEMS.map((item) => ({ ...item }));
+            void this.plugin.saveSettings().then(() => {
+              this.renderFallbackSettings();
+              new Notice('Reset toolbar layout to defaults.');
+            });
+          })
+      );
+
+    const toolbarItems = normalizeToolbarItems(this.plugin.settings.toolbarItems);
+    toolbarItems.forEach((item, idx) => {
+      new Setting(containerEl)
+        .setName(TOOLBAR_ITEM_LABELS[item.id])
+        .setDesc(
+          item.visible
+            ? 'Shown on the 1-line floating toolbar'
+            : 'Placed inside the ... More menu'
+        )
+        .addExtraButton((btn) =>
+          btn
+            .setIcon('arrow-up')
+            .setTooltip('Move earlier')
+            .setDisabled(idx === 0)
+            .onClick(() => {
+              this.moveToolbarItem(idx, -1);
+              this.renderFallbackSettings();
+            })
+        )
+        .addExtraButton((btn) =>
+          btn
+            .setIcon('arrow-down')
+            .setTooltip('Move later')
+            .setDisabled(idx === toolbarItems.length - 1)
+            .onClick(() => {
+              this.moveToolbarItem(idx, 1);
+              this.renderFallbackSettings();
+            })
+        )
+        .addToggle((toggle) =>
+          toggle.setValue(item.visible).onChange((visible) => {
+            const next = normalizeToolbarItems(this.plugin.settings.toolbarItems);
+            if (next[idx]) {
+              next[idx] = { ...next[idx], visible };
+              this.plugin.settings.toolbarItems = next;
+              void this.plugin.saveSettings().then(() => {
+                this.renderFallbackSettings();
+              });
+            }
+          })
+        );
+    });
 
     new Setting(containerEl).setName('Stylus and canvas').setHeading();
 
@@ -82,38 +682,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.defaultPenOnlyMode)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.defaultPenOnlyMode = value;
-            await this.plugin.saveSettings();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName('Pointer style')
-      .setDesc('Canvas cursor shown when drawing or erasing.')
-      .addDropdown((dropdown) =>
-        dropdown
-          .addOption('nib-circle', 'Dynamic nib circle (matches stroke color and size)')
-          .addOption('small-dot', 'Small precision dot')
-          .addOption('pen-icon', 'Pen nib icon')
-          .addOption('crosshair', 'System crosshair')
-          .setValue(this.plugin.settings.pointerStyle)
-          .onChange(async (value) => {
-            this.plugin.settings.pointerStyle = value as PointerStyle;
-            await this.plugin.saveSettings();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName('Pointer size')
-      .setDesc('Size in pixels for the small precision dot and pen nib pointer (3–16 px).')
-      .addSlider((slider) =>
-        slider
-          .setLimits(3, 16, 1)
-          .setValue(this.plugin.settings.pointerSize)
-          .onChange(async (value) => {
-            this.plugin.settings.pointerSize = value;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
@@ -123,9 +694,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.straightHighlighter)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.straightHighlighter = value;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
@@ -135,9 +706,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.scribbleToErase)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.scribbleToErase = value;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
@@ -147,9 +718,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.drawAndHoldSnap)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.drawAndHoldSnap = value;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
@@ -159,9 +730,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.autoExpandCanvas)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.autoExpandCanvas = value;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
@@ -176,9 +747,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
           .addOption('cornell', 'Cornell notes')
           .addOption('blank', 'Blank')
           .setValue(this.plugin.settings.defaultPaperTemplate)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.defaultPaperTemplate = value as PaperTemplate;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
@@ -188,9 +759,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.defaultExportTemplate)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.defaultExportTemplate = value;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
@@ -200,9 +771,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.defaultAdaptToTheme)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.defaultAdaptToTheme = value;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
@@ -213,9 +784,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
         slider
           .setLimits(0, 1.5, 0.1)
           .setValue(this.plugin.settings.simplificationTolerance)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.simplificationTolerance = value;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
@@ -230,9 +801,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
           .addOption('smart-overwrite', 'Smart overwrite (backs up original, keeps strokes editable)')
           .addOption('permanent-overwrite', 'Permanent bake (destructive, no editable backup)')
           .setValue(this.plugin.settings.defaultSaveMode)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.defaultSaveMode = value as SaveMode;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
@@ -243,9 +814,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
         text
           .setPlaceholder('-annotated')
           .setValue(this.plugin.settings.annotatedCopySuffix)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.annotatedCopySuffix = value.trim() || '-annotated';
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
@@ -258,10 +829,11 @@ export class CloverInkSettingTab extends PluginSettingTab {
           .addOption('same-folder', 'Same folder as active note or source image')
           .addOption('custom', 'Custom vault folder')
           .setValue(this.plugin.settings.saveLocationMode)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.saveLocationMode = value as SaveLocationMode;
-            await this.plugin.saveSettings();
-            this.display();
+            void this.plugin.saveSettings().then(() => {
+              this.renderFallbackSettings();
+            });
           })
       );
 
@@ -273,9 +845,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
           text
             .setPlaceholder('CloverInk')
             .setValue(this.plugin.settings.customSaveFolder)
-            .onChange(async (value) => {
+            .onChange((value) => {
               this.plugin.settings.customSaveFolder = value.trim() || 'CloverInk';
-              await this.plugin.saveSettings();
+              void this.plugin.saveSettings();
             })
         );
     }
@@ -287,42 +859,20 @@ export class CloverInkSettingTab extends PluginSettingTab {
         text
           .setPlaceholder('.cloverink/originals')
           .setValue(this.plugin.settings.backupFolder)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.backupFolder = value.trim() || '.cloverink/originals';
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
-    const backupSetting = new Setting(containerEl)
-      .setName('Orphaned original backups')
-      .setDesc('Scanning backup folder...');
+    const backupSetting = new Setting(containerEl);
+    this.renderBackupManagementRow(backupSetting);
 
-    void this.plugin.storage.inspectBackups().then((info) => {
-      backupSetting.setDesc(
-        `Stored backups: ${info.totalFiles} (${formatBytes(info.totalBytes)}). Orphaned unreferenced backups: ${info.orphanPaths.length}.`
-      );
-    });
-
-    backupSetting.addButton((btn) =>
-      btn.setButtonText('Clean orphaned backups').onClick(async () => {
-        const res = await this.plugin.storage.purgeOrphanedBackups();
-        new Notice(
-          res.removedCount > 0
-            ? `Removed ${res.removedCount} orphaned backup(s) (${formatBytes(res.freedBytes)} freed).`
-            : 'No orphaned backups found.'
-        );
-        const updated = await this.plugin.storage.inspectBackups();
-        backupSetting.setDesc(
-          `Stored backups: ${updated.totalFiles} (${formatBytes(updated.totalBytes)}). Orphaned unreferenced backups: ${updated.orphanPaths.length}.`
-        );
-      })
-    );
-
-    new Setting(containerEl).setName('Handwriting OCR').setHeading();
+    new Setting(containerEl).setName('OCR (image and handwriting)').setHeading();
 
     new Setting(containerEl)
       .setName('OCR provider')
-      .setDesc('Built-in offline OCR runs locally (~8 MB one-time download: ~4 MB engine + ~4 MB language model). Manual mode stays completely offline with zero downloads.')
+      .setDesc('Recognizes both printed text inside images and handwritten annotations. Built-in offline OCR caches ~8 MB inside the plugin folder; manual mode makes zero downloads.')
       .addDropdown((dropdown) =>
         dropdown
           .addOption('offline-builtin', 'Built-in offline OCR (zero API setup)')
@@ -330,7 +880,7 @@ export class CloverInkSettingTab extends PluginSettingTab {
           .addOption('openai-compatible', 'OpenAI-compatible / Ollama / OpenRouter')
           .addOption('manual', 'Manual transcript only (no model)')
           .setValue(this.plugin.settings.ocrProvider)
-          .onChange(async (value) => {
+          .onChange((value) => {
             const nextProvider = value as OcrProvider;
             this.plugin.settings.ocrProvider = nextProvider;
             if (nextProvider === 'gemini' && this.plugin.settings.ocrModel === 'gpt-4o-mini') {
@@ -341,8 +891,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
             ) {
               this.plugin.settings.ocrModel = 'gpt-4o-mini';
             }
-            await this.plugin.saveSettings();
-            this.display();
+            void this.plugin.saveSettings().then(() => {
+              this.renderFallbackSettings();
+            });
           })
       );
 
@@ -354,62 +905,14 @@ export class CloverInkSettingTab extends PluginSettingTab {
           text
             .setPlaceholder('eng')
             .setValue(this.plugin.settings.ocrOfflineLang)
-            .onChange(async (value) => {
+            .onChange((value) => {
               this.plugin.settings.ocrOfflineLang = value.trim() || 'eng';
-              await this.plugin.saveSettings();
+              void this.plugin.saveSettings();
             })
         );
 
-      const cacheSetting = new Setting(containerEl)
-        .setName('Offline OCR model cache')
-        .setDesc('Checking cached offline OCR files...');
-
-      void getOfflineOcrCacheInfo(this.app, this.plugin.settings.ocrOfflineLang).then((info) => {
-        cacheSetting.setDesc(
-          info.cached
-            ? `Model cached locally (${formatBytes(info.totalBytes)}). Works 100% offline.`
-            : `Not downloaded yet (${formatBytes(info.totalBytes)} cached). Downloads automatically on first OCR run.`
-        );
-      });
-
-      cacheSetting
-        .addButton((btn) =>
-          btn.setButtonText('Download model').onClick(() => {
-            void (async () => {
-              btn.setDisabled(true);
-              try {
-                await ensureOfflineOcrAssets(
-                  this.app,
-                  this.plugin.settings.ocrOfflineLang,
-                  (msg) => cacheSetting.setDesc(msg)
-                );
-                const updated = await getOfflineOcrCacheInfo(
-                  this.app,
-                  this.plugin.settings.ocrOfflineLang
-                );
-                cacheSetting.setDesc(
-                  `Model cached locally (${formatBytes(updated.totalBytes)}). Works 100% offline.`
-                );
-                new Notice('Offline OCR model downloaded and cached.');
-              } catch (err) {
-                new Notice(
-                  `Download failed: ${err instanceof Error ? err.message : String(err)}`
-                );
-              } finally {
-                btn.setDisabled(false);
-              }
-            })();
-          })
-        )
-        .addButton((btn) =>
-          btn.setButtonText('Clear cache').onClick(() => {
-            void (async () => {
-              await clearOfflineOcrCache(this.app);
-              cacheSetting.setDesc('Offline OCR cache cleared (0 B).');
-              new Notice('Cleared offline OCR cache.');
-            })();
-          })
-        );
+      const cacheSetting = new Setting(containerEl);
+      this.renderOfflineCacheRow(cacheSetting);
     }
 
     if (this.plugin.settings.ocrProvider === 'openai-compatible') {
@@ -420,10 +923,10 @@ export class CloverInkSettingTab extends PluginSettingTab {
           text
             .setPlaceholder('https://api.openai.com/v1/chat/completions')
             .setValue(this.plugin.settings.ocrEndpoint)
-            .onChange(async (value) => {
+            .onChange((value) => {
               this.plugin.settings.ocrEndpoint =
                 value.trim() || 'https://api.openai.com/v1/chat/completions';
-              await this.plugin.saveSettings();
+              void this.plugin.saveSettings();
             })
         );
     }
@@ -441,9 +944,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
               this.plugin.settings.ocrProvider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini'
             )
             .setValue(this.plugin.settings.ocrModel)
-            .onChange(async (value) => {
+            .onChange((value) => {
               this.plugin.settings.ocrModel = value.trim();
-              await this.plugin.saveSettings();
+              void this.plugin.saveSettings();
             })
         );
 
@@ -455,9 +958,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
           text
             .setPlaceholder('Enter API key')
             .setValue(this.plugin.settings.ocrApiKey)
-            .onChange(async (value) => {
+            .onChange((value) => {
               this.plugin.settings.ocrApiKey = value.trim();
-              await this.plugin.saveSettings();
+              void this.plugin.saveSettings();
             });
         });
 
@@ -468,34 +971,34 @@ export class CloverInkSettingTab extends PluginSettingTab {
           text
             .setPlaceholder('Optional language hint')
             .setValue(this.plugin.settings.ocrLanguageHint)
-            .onChange(async (value) => {
+            .onChange((value) => {
               this.plugin.settings.ocrLanguageHint = value.trim();
-              await this.plugin.saveSettings();
+              void this.plugin.saveSettings();
             })
         );
     }
 
     new Setting(containerEl)
       .setName('Write hidden search comment in Markdown')
-      .setDesc('Store recognized handwriting inside a hidden %% comment beneath the embed so Obsidian global search indexes it.')
+      .setDesc('Store recognized OCR text inside a hidden %% comment beneath the embed so Obsidian global search indexes it without cluttering notes.')
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.ocrWriteMarkdownComment)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.ocrWriteMarkdownComment = value;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
 
     new Setting(containerEl)
       .setName('Automatically run OCR on save')
-      .setDesc('Opt-in: send handwritten notes to the configured OCR provider automatically when saving.')
+      .setDesc('Opt-in: recognize text automatically when saving notes or annotated images.')
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.ocrAutoRunOnSave)
-          .onChange(async (value) => {
+          .onChange((value) => {
             this.plugin.settings.ocrAutoRunOnSave = value;
-            await this.plugin.saveSettings();
+            void this.plugin.saveSettings();
           })
       );
   }

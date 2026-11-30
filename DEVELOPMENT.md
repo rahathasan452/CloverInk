@@ -34,7 +34,7 @@ npm run build      # Typecheck (tsc -noEmit) + production bundle (main.js)
 CloverInk sets `"isDesktopOnly": false` in `manifest.json` so it runs across desktop, iOS, and Android. **Do not import Node.js built-ins** (`fs`, `path`, `crypto`, `buffer`, etc.) inside `src/`. `esbuild.config.mjs` explicitly sets `platform: "browser"` so third-party packages such as `tesseract.js` bundle strictly browser code without Node `require()` calls in `main.js`.
 
 - `src/main.ts` — Plugin lifecycle, commands, ribbon icon, `file-menu` / `editor-menu`, and vault rename tracking.
-- `src/types.ts` & `src/settings.ts` — Document schema (`CloverInkDocument`, rich `TextElement` styling, pointer/OCR settings), pen presets, OCR cache management UI, and `PluginSettingTab`.
+- `src/types.ts` & `src/settings.ts` — Document schema (`CloverInkDocument`, rich `TextElement` styling, editable `ToolbarItemConfig` & `normalizeToolbarItems()`, OCR settings), pen presets, OCR cache management UI, and `PluginSettingTab` with Obsidian 1.13+ declarative `getSettingDefinitions()` + pre-1.13 fallback.
 - `src/engine/`
   - `geometry.ts` — `perfect-freehand` presets, RDP simplification, ruler-straight highlighter snapping (`straightenHighlighterPoints`), partial vector stroke splitting, hit-testing, and lasso transforms.
   - `shapeRecognition.ts` — Draw & Hold shape recognition (lines, arrows, ellipses, rectangles) and scribble-to-erase detection (`isScribbleEraseGesture`).
@@ -43,13 +43,13 @@ CloverInk sets `"isDesktopOnly": false` in `manifest.json` so it runs across des
 - `src/storage/`
   - `pngMetadata.ts` — Pure `Uint8Array`/`DataView` PNG `iTXt` chunk codec with IEEE CRC-32 validation.
   - `svgCodec.ts` — Self-contained `.svg` serialization (including rich text styles & box containers) & `<metadata id="cloverink-data">` parser.
-  - `vaultStorage.ts` — Vault/Adapter I/O, Annotated Copy / Smart Overwrite / Permanent Bake, backup restore, orphan backup cleanup, and Markdown OCR comment syncing.
+  - `vaultStorage.ts` — Vault/Adapter I/O, Annotated Copy / Smart Overwrite / Permanent Bake, backup restore, orphan backup cleanup, and Markdown OCR comment & direct plain-text embed insertion.
 - `src/ocr/`
-  - `offlineOcr.ts` — Browser-only `tesseract.js` WASM worker runner with one-time cached core/worker/language assets stored in `.cloverink/ocr/`.
-  - `ocrComment.ts` — `%% cloverink-ocr-start ... %%` Markdown comment upsert/sanitization utilities.
+  - `offlineOcr.ts` — Browser-only `tesseract.js` WASM worker runner with one-time cached core/worker/language assets stored in `.obsidian/plugins/cloverink/ocr/` and local Blob URL fetch interception.
+  - `ocrComment.ts` — `%% cloverink-ocr-start ... %%` comment and plain-text under-embed insertion utilities.
   - `ocrService.ts` — Multi-provider OCR router (`offline-builtin`, `gemini`, `openai-compatible`, `manual`).
 - `src/ui/`
-  - `CloverCanvasEditor.ts` — Core Pointer Events canvas editor, movable 1-line floating pill toolbar with `"..."` More overflow & Zen collapse, customizable hover/drawing pointers, Samsung S-Pen & stylus barrel-button eraser, rich inline text overlay, auto-expanding image/note margins, popovers, zoom/status HUD, copy-to-clipboard, undoable clear canvas, and shortcuts.
+  - `CloverCanvasEditor.ts` — Core Pointer Events canvas editor, editable movable 1-line floating pill toolbar with `"..."` More overflow & Zen collapse, Samsung S-Pen & stylus barrel-button eraser, rich inline text overlay, auto-expanding image/note margins, popovers, zoom/status HUD, copy-to-clipboard, undoable clear canvas, and shortcuts.
   - `CloverInkView.ts` & `CloverInkModal.ts` — Workspace tab (`ItemView`) and popup (`Modal`) hosts with unsaved-changes confirmation (`UnsavedChangesModal.ts`).
   - `ImageOverlayManager.ts` — Reading View & Live Preview embed enhancer, dark-mode SVG class toggling, and inline canvas mounting.
   - `SaveDialogModal.ts` & `OcrResultModal.ts` — Save-mode chooser and OCR transcript review modal.

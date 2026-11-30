@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeOcrText, upsertOcrMarkdownComment } from '../src/ocr/ocrComment';
+import {
+  insertPlainTextUnderEmbed,
+  sanitizeOcrText,
+  upsertOcrMarkdownComment,
+} from '../src/ocr/ocrComment';
 
 describe('ocrComment', () => {
   it('inserts hidden OCR comment right below wiki-link embed', () => {
@@ -60,5 +64,35 @@ describe('ocrComment', () => {
     expect(cleared).not.toContain('cloverink-ocr-start');
     expect(cleared).toContain('![[note.svg]]');
     expect(cleared).toContain('After');
+  });
+
+  it('inserts plain OCR text directly under the matching embed line', () => {
+    const md = '# Receipt\n\n![[receipt-2026.png]]\n\nFooter note.';
+    const out = insertPlainTextUnderEmbed(
+      md,
+      'receipt-2026.png',
+      'attachments/receipt-2026.png',
+      'Total: $42.00'
+    );
+    expect(out).toBe('# Receipt\n\n![[receipt-2026.png]]\n\nTotal: $42.00\n\nFooter note.');
+  });
+
+  it('inserts plain OCR text beneath an existing hidden OCR comment block', () => {
+    const withComment = upsertOcrMarkdownComment(
+      '![[board.png]]\n\nNext section.',
+      'board.png',
+      'board.png',
+      'Hidden search index'
+    );
+    const out = insertPlainTextUnderEmbed(withComment, 'board.png', 'board.png', 'Visible transcript');
+    const commentEndIdx = out.indexOf('cloverink-ocr-end %%');
+    const visibleIdx = out.indexOf('Visible transcript');
+    expect(commentEndIdx).toBeGreaterThan(-1);
+    expect(visibleIdx).toBeGreaterThan(commentEndIdx);
+  });
+
+  it('appends plain OCR text at the end if the embed line is absent', () => {
+    const out = insertPlainTextUnderEmbed('# Standalone Note', 'missing.png', 'missing.png', 'Extracted words');
+    expect(out).toBe('# Standalone Note\n\nExtracted words\n');
   });
 });

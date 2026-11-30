@@ -57,3 +57,43 @@ export function upsertOcrMarkdownComment(
   const trimmed = markdown.replace(/\s+$/, '');
   return trimmed ? `${trimmed}\n\n${newBlock}\n` : `${newBlock}\n`;
 }
+
+/**
+ * Inserts recognized plain OCR text directly beneath the matching image/note embed
+ * inside a Markdown note, skipping past any hidden %% cloverink-ocr %% block if present.
+ */
+export function insertPlainTextUnderEmbed(
+  markdown: string,
+  fileName: string,
+  filePath: string,
+  text: string
+): string {
+  const cleanText = text.trim();
+  if (!cleanText) return markdown;
+
+  const lines = markdown.split(/\r?\n/);
+  const escapedName = escapeRegExp(fileName);
+  const escapedPath = escapeRegExp(filePath);
+  const wikiRe = new RegExp(`!\\[\\[(?:${escapedPath}|${escapedName})(?:[|#][^\\]]*)?\\]\\]`);
+  const mdRe = new RegExp(`!\\[[^\\]]*\\]\\([^)]*${escapedName}(?:[)#?][^)]*)?\\)`);
+  const commentStartRe = new RegExp(`^%%\\s*cloverink-ocr-start:${escapedName}\\s*$`);
+
+  for (let i = 0; i < lines.length; i++) {
+    if (wikiRe.test(lines[i]) || mdRe.test(lines[i])) {
+      let insertIdx = i + 1;
+      if (insertIdx < lines.length && commentStartRe.test(lines[insertIdx])) {
+        while (insertIdx < lines.length && !/cloverink-ocr-end\s*%%/.test(lines[insertIdx])) {
+          insertIdx++;
+        }
+        if (insertIdx < lines.length) {
+          insertIdx++;
+        }
+      }
+      lines.splice(insertIdx, 0, '', cleanText, '');
+      return lines.join('\n').replace(/\n{3,}/g, '\n\n');
+    }
+  }
+
+  const trimmed = markdown.replace(/\s+$/, '');
+  return trimmed ? `${trimmed}\n\n${cleanText}\n` : `${cleanText}\n`;
+}

@@ -139,7 +139,6 @@ export class ImageOverlayManager {
       cls: 'cloverink-img-btn',
       attr: {
         type: 'button',
-        title: 'Draw inline in note',
         'aria-label': 'Draw inline in note',
       },
     });
@@ -163,7 +162,6 @@ export class ImageOverlayManager {
       cls: 'cloverink-img-btn',
       attr: {
         type: 'button',
-        title: expandTitle,
         'aria-label': expandTitle,
       },
     });

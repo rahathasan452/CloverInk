@@ -12,13 +12,108 @@ export type PaperTemplate = 'blank' | 'lined' | 'grid' | 'dot-grid' | 'cornell';
 
 export type OcrProvider = 'offline-builtin' | 'gemini' | 'openai-compatible' | 'manual';
 
-export type PointerStyle = 'nib-circle' | 'small-dot' | 'pen-icon' | 'crosshair';
-
 export type TextFontFamily = 'sans' | 'serif' | 'mono' | 'handwriting';
 
 export type TextBoxStyle = 'none' | 'pill' | 'sticky' | 'callout';
 
 export type TextAlign = 'left' | 'center' | 'right';
+
+export type ToolbarItemId =
+  | 'history'
+  | 'presets'
+  | 'pen'
+  | 'highlighter'
+  | 'eraser'
+  | 'style'
+  | 'lasso'
+  | 'text'
+  | 'shapes'
+  | 'redact'
+  | 'crop'
+  | 'margins'
+  | 'template'
+  | 'theme'
+  | 'pan'
+  | 'palm'
+  | 'ocr'
+  | 'fit'
+  | 'copy'
+  | 'clear';
+
+export interface ToolbarItemConfig {
+  id: ToolbarItemId;
+  visible: boolean;
+}
+
+export const TOOLBAR_ITEM_LABELS: Record<ToolbarItemId, string> = {
+  history: 'Undo / Redo',
+  presets: 'Pinned pen slots',
+  pen: 'Pen tool',
+  highlighter: 'Highlighter',
+  eraser: 'Eraser',
+  style: 'Color & stroke size',
+  lasso: 'Select & lasso',
+  text: 'Text label',
+  shapes: 'Shapes (Arrow, Line, Rect, Ellipse)',
+  redact: 'Redact (Images only)',
+  crop: 'Crop (Images only)',
+  margins: 'Margins & rotate (Images only)',
+  template: 'Paper template (Notes only)',
+  theme: 'Theme ink adaptation (Notes only)',
+  pan: 'Pan canvas',
+  palm: 'Stylus-only palm rejection',
+  ocr: 'OCR / text recognition',
+  fit: 'Fit to view',
+  copy: 'Copy image to clipboard',
+  clear: 'Clear canvas',
+};
+
+export const DEFAULT_TOOLBAR_ITEMS: ToolbarItemConfig[] = [
+  { id: 'history', visible: true },
+  { id: 'presets', visible: true },
+  { id: 'pen', visible: true },
+  { id: 'highlighter', visible: true },
+  { id: 'eraser', visible: true },
+  { id: 'style', visible: true },
+  { id: 'lasso', visible: true },
+  { id: 'text', visible: true },
+  { id: 'shapes', visible: false },
+  { id: 'redact', visible: false },
+  { id: 'crop', visible: false },
+  { id: 'margins', visible: false },
+  { id: 'template', visible: false },
+  { id: 'theme', visible: false },
+  { id: 'pan', visible: false },
+  { id: 'palm', visible: false },
+  { id: 'ocr', visible: false },
+  { id: 'fit', visible: false },
+  { id: 'copy', visible: false },
+  { id: 'clear', visible: false },
+];
+
+export function normalizeToolbarItems(saved?: ToolbarItemConfig[]): ToolbarItemConfig[] {
+  const validIds = new Set<ToolbarItemId>(Object.keys(TOOLBAR_ITEM_LABELS) as ToolbarItemId[]);
+  const seen = new Set<ToolbarItemId>();
+  const out: ToolbarItemConfig[] = [];
+
+  if (Array.isArray(saved)) {
+    for (const item of saved) {
+      if (item && validIds.has(item.id) && !seen.has(item.id)) {
+        seen.add(item.id);
+        out.push({ id: item.id, visible: Boolean(item.visible) });
+      }
+    }
+  }
+
+  for (const def of DEFAULT_TOOLBAR_ITEMS) {
+    if (!seen.has(def.id)) {
+      seen.add(def.id);
+      out.push({ ...def });
+    }
+  }
+
+  return out;
+}
 
 export type ToolType =
   | 'pen'
@@ -29,7 +124,6 @@ export type ToolType =
   | 'line'
   | 'rect'
   | 'ellipse'
-  | 'badge'
   | 'text'
   | 'redact'
   | 'crop'
@@ -179,10 +273,9 @@ export interface CloverInkSettings {
   autoExpandCanvas: boolean;
   drawAndHoldSnap: boolean;
   penPresets: PenPreset[];
+  toolbarItems: ToolbarItemConfig[];
   toolbarPosition: 'top' | 'bottom';
   toolbarFloatingPos?: { x: number; y: number } | null;
-  pointerStyle: PointerStyle;
-  pointerSize: number;
   straightHighlighter: boolean;
   scribbleToErase: boolean;
   showImageHoverButton: boolean;
@@ -211,10 +304,9 @@ export const DEFAULT_SETTINGS: CloverInkSettings = {
   autoExpandCanvas: true,
   drawAndHoldSnap: true,
   penPresets: DEFAULT_PEN_PRESETS.map((p) => ({ ...p })),
+  toolbarItems: DEFAULT_TOOLBAR_ITEMS.map((item) => ({ ...item })),
   toolbarPosition: 'top',
   toolbarFloatingPos: null,
-  pointerStyle: 'nib-circle',
-  pointerSize: 7,
   straightHighlighter: true,
   scribbleToErase: true,
   showImageHoverButton: true,

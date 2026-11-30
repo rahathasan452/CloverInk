@@ -3,7 +3,14 @@ import { exportDocumentForOcrBase64 } from './engine/renderer';
 import { isOcrConfigured, runOcrOnBase64Png } from './ocr/ocrService';
 import { CloverInkSettingTab } from './settings';
 import { VaultStorageService } from './storage/vaultStorage';
-import { CloverInkSettings, DEFAULT_PEN_PRESETS, DEFAULT_SETTINGS, OpenMode, createEmptyDocument } from './types';
+import {
+  CloverInkSettings,
+  DEFAULT_PEN_PRESETS,
+  DEFAULT_SETTINGS,
+  OpenMode,
+  createEmptyDocument,
+  normalizeToolbarItems,
+} from './types';
 import { CloverInkModal } from './ui/CloverInkModal';
 import { CloverInkView, VIEW_TYPE_CLOVERINK } from './ui/CloverInkView';
 import { ImageOverlayManager } from './ui/ImageOverlayManager';
@@ -291,6 +298,10 @@ export default class CloverInkPlugin extends Plugin {
   private async runOcrOnVaultFile(file: TFile): Promise<void> {
     const loaded = await this.storage.loadFromFile(file);
     const canRun = isOcrConfigured(this.settings);
+    const activeFile = this.app.workspace.getActiveFile();
+    const activeMdPath =
+      activeFile && activeFile.extension.toLowerCase() === 'md' ? activeFile.path : undefined;
+
     new OcrResultModal({
       app: this.app,
       initialText: loaded.doc.ocrText || '',
@@ -301,24 +312,45 @@ export default class CloverInkPlugin extends Plugin {
         return await runOcrOnBase64Png(this.app, b64, this.settings, onProgress);
       },
       onSaveTranscript: async (text) => {
-        const updated = {
-          ...loaded.doc,
-          ocrText: text,
-          ocrUpdatedAt: Date.now(),
-        };
-        if (updated.kind === 'note') {
-          await this.storage.saveHandwrittenNote(updated, file);
-        } else {
+        const synced = this.settings.ocrWriteMarkdownComment
+          ? await this.storage.syncOcrCommentInNote(file, text, activeMdPath)
+          : false;
+
+        if (loaded.doc.kind === 'note') {
+          const updated = {
+            ...loaded.doc,
+            ocrText: text,
+            ocrUpdatedAt: Date.now(),
+          };
+          await this.storage.saveHandwrittenNote(updated, file, activeMdPath);
+        } else if (loaded.isExistingCloverFile && !synced) {
+          const updated = {
+            ...loaded.doc,
+            ocrText: text,
+            ocrUpdatedAt: Date.now(),
+          };
           const mode =
             this.settings.defaultSaveMode === 'permanent-overwrite'
               ? 'annotated-copy'
               : this.settings.defaultSaveMode;
-          await this.storage.saveAnnotatedImage(updated, loaded.baseImage, mode, file);
+          await this.storage.saveAnnotatedImage(updated, loaded.baseImage, mode, file, activeMdPath);
         }
-        new Notice('Saved handwriting transcript.');
+        new Notice('Saved OCR transcript.');
+      },
+      onInsertIntoNote: async (text) => {
+        await this.storage.insertPlainTextInNote(text, activeMdPath, file);
       },
       onCloseCallback: () => loaded.dispose(),
     }).open();
+  }
+
+  notifyOpenEditorsToolbarChanged(): void {
+    const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_CLOVERINK);
+    for (const leaf of leaves) {
+      if (leaf.view instanceof CloverInkView) {
+        leaf.view.refreshToolbar();
+      }
+    }
   }
 
   onunload(): void {
@@ -331,9 +363,11 @@ export default class CloverInkPlugin extends Plugin {
     if (!Array.isArray(this.settings.penPresets) || this.settings.penPresets.length === 0) {
       this.settings.penPresets = DEFAULT_PEN_PRESETS.map((p) => ({ ...p }));
     }
+    this.settings.toolbarItems = normalizeToolbarItems(saved?.toolbarItems);
   }
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+    this.notifyOpenEditorsToolbarChanged();
   }
 }

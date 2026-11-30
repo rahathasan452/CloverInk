@@ -7,9 +7,8 @@
 ## Features
 
 ### Stylus-First Ink & Paper
-- **Movable 1-Line Floating Toolbar:** Stays on a single clean row (never wraps to 2 lines), drags anywhere on the canvas via its grip handle (double-click the handle to reset), collapses to a compact Zen toggle, and tucks secondary tools into the **`...` More** menu.
+- **Movable 1-Line Floating Toolbar & Editable Layout:** Stays on a single clean row (never wraps to 2 lines), drags anywhere on the canvas via its grip handle (double-click the handle to reset), collapses to a compact Zen toggle, and lets you reorder or choose which tools live on the 1-line bar vs. the **`...` More** menu in **Settings → Toolbar layout**.
 - **Smooth Vector Ink & Quick Stroke Sizes:** Fountain ink, ballpoint, pencil, and multiply highlighter with 60–120Hz pen input, optional pressure/tilt sensitivity, and a live `px` pill on the toolbar (`S/M/L/XL` quick chips, exact `px` input, or slider).
-- **Customizable Canvas Pointer:** Choose between **Nib circle**, **Small dot**, **Pen icon**, or **Crosshair** hover/drawing cursors with adjustable pointer size in settings or from the **`...` More** menu.
 - **4 Pinned Favorite Pen Slots:** Keep your go-to colors and nibs one tap away on the toolbar, and customize them anytime via **Update pinned preset slot**.
 - **Samsung S-Pen & Stylus Hardware Eraser:** Hold the S-Pen side barrel button or flip a Surface/Wacom stylus tail to erase immediately without switching tools.
 - **Smart Auto-Stylus Palm Rejection:** Touch drawing works out of the box on phones and tablets. As soon as a stylus touches the canvas, CloverInk automatically enables **Stylus-only mode** (fingers pan/scroll/zoom without leaving stray marks) — or toggle it manually anytime.
@@ -22,20 +21,20 @@
   - **Annotated Copy (Non-Destructive Default):** Keeps your original image untouched and creates an annotated `.png` copy with embedded editable strokes.
   - **Smart Overwrite:** Backs up the clean original inside `.cloverink/originals/` and embeds editable strokes into the image so you can still erase, move, or **Restore original image** later.
   - **Permanent Bake (Destructive):** Flattens all edits and redactions directly onto the image with zero metadata or backup — ideal for permanent redaction.
-- **Rich Text & Annotation Callouts:** Properly scaled rich **Text Mode** (`S/M/L/XL` + exact `px` size, **Bold**, *Italic*, Sans / Serif / Mono / Handwriting fonts, alignment, and **Pill**, **Sticky Note**, **Callout**, or **None** box styles), arrows, lines, rectangles, ellipses, auto-incrementing numbered step badges (`1, 2, 3`), blur / pixelate / solid redaction boxes, non-destructive crop, rotate ±90°, flip H/V, and expandable canvas margins.
+- **Rich Text & Annotation Callouts:** Properly scaled rich **Text Mode** (`S/M/L/XL` + exact `px` size, **Bold**, *Italic*, Sans / Serif / Mono / Handwriting fonts, alignment, and **Pill**, **Sticky Note**, **Callout**, or **None** box styles), arrows, lines, rectangles, ellipses, blur / pixelate / solid redaction boxes, non-destructive crop, rotate ±90°, flip H/V, and expandable canvas margins.
 
 ### Erasable & Direct Object Editing
 - **Dual Eraser & Scribble-to-Erase:** **Partial (split)** vector eraser cuts through strokes while leaving remaining segments editable, plus a **Whole stroke** eraser, live eraser radius preview ring, S-Pen/stylus hardware eraser button support, and quick back-and-forth scribble erasing.
-- **Direct Editing & Lasso:** Tap any object to select and move it, drag line/arrow endpoints directly, resize boxes/redactions from any corner, double-tap text labels or numbered badges to edit them in place, or circle multiple strokes with the Lasso tool to move, scale, recolor, or duplicate.
+- **Direct Editing & Lasso:** Tap any object to select and move it, drag line/arrow endpoints directly, resize boxes/redactions from any corner, double-tap text labels to edit them in place, or circle multiple strokes with the Lasso tool to move, scale, recolor, or duplicate.
 
 ### Rename-Safe & Uninstall-Safe Inline Drawing
 - Draw directly inside your Markdown note over any embedded `![[...svg]]` or image using the **Draw** button or **Insert inline handwritten canvas** command.
 - Every inline canvas is backed by a standard Markdown image embed (`![[...svg]]`), so renaming files updates links automatically and disabling CloverInk still leaves every drawing visible as a normal image.
 
-### Built-In Offline OCR & Vault Search
-- **Built-in Offline OCR (Default, Zero API Setup):** Transcribe handwritten notes or annotated images locally inside Obsidian on PC, tablet, and mobile after a one-time ~8 MB model download cached in `.cloverink/ocr/`. Supports single or combined languages (such as `eng`, `ben`, `deu`, `eng+fra`, `jpn`).
+### Built-In Offline OCR (Image & Handwriting) & Vault Search
+- **Built-in Offline OCR (Default, Zero API Setup):** Extracts both **printed text inside images** and **handwritten notes/annotations** locally on PC, tablet, and mobile after a one-time ~8 MB model download cached inside `.obsidian/plugins/cloverink/ocr/`. Supports single or combined languages (such as `eng`, `ben`, `deu`, `eng+fra`, `jpn`).
 - **Additional OCR Providers:** Also supports **Google Gemini Vision**, **OpenAI-compatible / OpenRouter / Local Ollama**, and zero-download **Manual** transcript mode.
-- Recognized text is saved inside the file metadata and optionally written into a hidden `%% cloverink-ocr ... %%` comment beneath the embed so Obsidian's global search finds handwritten words while Reading View stays clean.
+- **Direct Note Insertion or Hidden Index:** Click **Insert under image in note** to place recognized text directly beneath the image embed in your Markdown note with zero extra files, or save it inside a hidden `%% cloverink-ocr ... %%` comment for global search.
 
 ---
 
@@ -76,7 +75,7 @@
 - `Ctrl/Cmd + Shift + Z` or `Ctrl/Cmd + Y`: Redo
 - `Ctrl/Cmd + S`: Save
 - `P` / `H` / `E` / `L`: Pen / Highlighter / Eraser / Select & Lasso
-- `T` / `B` / `C`: Text / Step Badge / Crop (images)
+- `T` / `C`: Text / Crop (images)
 - `0` / `+` / `-`: Fit to view / Zoom in / Zoom out
 - `Space + Drag` or Middle-Mouse: Pan canvas
 - `Ctrl/Cmd + Scroll Wheel`: Zoom to cursor
@@ -89,7 +88,7 @@
 
 CloverInk stores all drawings and notes **100% locally inside your vault**. No drawing or image leaves your device unless you explicitly run **Handwriting OCR** with a cloud provider (or opt in to **Automatically run OCR on save**):
 
-- **Built-in Offline OCR (Default):** On your first offline OCR run (or when clicking **Download model** in settings), CloverInk downloads the open-source Tesseract WASM engine and worker (~4 MB from `https://cdn.jsdelivr.net`) plus your selected language model (~4 MB per language from `https://tessdata.projectnaptha.com`) and caches them locally in `.cloverink/ocr/`. All image recognition then runs **100% offline on your device** — your notes and images are never uploaded to any server.
+- **Built-in Offline OCR (Default):** On your first offline OCR run (or when clicking **Download model** in settings), CloverInk downloads the open-source Tesseract WASM engine and worker (~4 MB from `https://cdn.jsdelivr.net`) plus your selected language model (~4 MB per language from `https://tessdata.projectnaptha.com`) and caches them inside Obsidian's plugin folder (`.obsidian/plugins/cloverink/ocr/`). All image recognition then runs **100% offline on your device** — your notes and images are never uploaded to any server.
 - **Google Gemini Vision:** Sends a rendered PNG of the active canvas to `https://generativelanguage.googleapis.com` using the API key you enter in settings.
 - **OpenAI-compatible / OpenRouter / Local Ollama:** Sends a rendered PNG to the endpoint URL you configure (point to `http://localhost:11434/v1/chat/completions` with a local vision model for local OCR).
 - **Manual mode:** Makes zero network requests; transcripts are typed or pasted locally and stored only in your vault files.

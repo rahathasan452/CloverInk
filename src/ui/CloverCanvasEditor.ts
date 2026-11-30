@@ -23,7 +23,6 @@ import { isScribbleEraseGesture, recognizeSmartShape } from '../engine/shapeReco
 import { isOcrConfigured, runOcrOnBase64Png } from '../ocr/ocrService';
 import { VaultStorageService } from '../storage/vaultStorage';
 import {
-  BadgeElement,
   CloverElement,
   CloverInkDocument,
   CloverInkSettings,
@@ -34,7 +33,6 @@ import {
   PenPreset,
   PenType,
   PointTuple,
-  PointerStyle,
   RedactMode,
   SaveMode,
   ShapeElement,
@@ -43,7 +41,9 @@ import {
   TextElement,
   TextFontFamily,
   ToolType,
+  ToolbarItemId,
   generateId,
+  normalizeToolbarItems,
 } from '../types';
 import { OcrResultModal } from './OcrResultModal';
 import { SaveDialogModal } from './SaveDialogModal';
@@ -378,7 +378,6 @@ export class CloverCanvasEditor {
       attr: {
         tabindex: '0',
         role: 'application',
-        'aria-label': 'CloverInk drawing canvas',
       },
     });
 
@@ -432,7 +431,7 @@ export class CloverCanvasEditor {
     const zoomOutBtn = hud.createEl('button', {
       text: '−',
       cls: 'cloverink-hud-btn',
-      attr: { type: 'button', title: 'Zoom out (-)', 'aria-label': 'Zoom out' },
+      attr: { type: 'button', 'aria-label': 'Zoom out (-)' },
     });
     zoomOutBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -442,7 +441,7 @@ export class CloverCanvasEditor {
     this.hudZoomBtn = hud.createEl('button', {
       text: '100%',
       cls: 'cloverink-hud-btn cloverink-hud-zoom-label',
-      attr: { type: 'button', title: 'Fit to view (0)', 'aria-label': 'Fit to view' },
+      attr: { type: 'button', 'aria-label': 'Fit to view (0)' },
     });
     this.hudZoomBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -452,7 +451,7 @@ export class CloverCanvasEditor {
     const zoomInBtn = hud.createEl('button', {
       text: '+',
       cls: 'cloverink-hud-btn',
-      attr: { type: 'button', title: 'Zoom in (+)', 'aria-label': 'Zoom in' },
+      attr: { type: 'button', 'aria-label': 'Zoom in (+)' },
     });
     zoomInBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -495,14 +494,8 @@ export class CloverCanvasEditor {
       this.canvas.addClass('cloverink-cursor-select');
     } else if (this.activeTool === 'text') {
       this.canvas.addClass('cloverink-cursor-text');
-    } else if (
-      this.activeTool === 'pen' ||
-      this.activeTool === 'highlighter' ||
-      this.activeTool === 'eraser'
-    ) {
-      if (this.settings.pointerStyle !== 'crosshair' || this.activeTool === 'eraser') {
-        this.canvas.addClass('cloverink-cursor-none');
-      }
+    } else if (this.activeTool === 'eraser') {
+      this.canvas.addClass('cloverink-cursor-none');
     }
   }
 
@@ -514,7 +507,7 @@ export class CloverCanvasEditor {
   private buildInlineResizeHandle(): void {
     const handle = this.rootEl.createDiv({
       cls: 'cloverink-inline-resize-handle',
-      attr: { title: 'Drag to resize inline canvas height' },
+      attr: { 'aria-label': 'Drag to resize inline canvas height' },
     });
     handle.createSpan({ cls: 'cloverink-resize-pill' });
 
@@ -543,13 +536,13 @@ export class CloverCanvasEditor {
   private createToolBtn(
     parent: HTMLElement,
     icon: string,
-    title: string,
+    label: string,
     onClick: (btn: HTMLButtonElement) => void,
     key?: string
   ): HTMLButtonElement {
     const btn = parent.createEl('button', {
       cls: 'cloverink-btn',
-      attr: { title, 'aria-label': title, type: 'button' },
+      attr: { 'aria-label': label, type: 'button' },
     });
     setIcon(btn, icon);
     btn.addEventListener('click', (e) => {
@@ -562,157 +555,351 @@ export class CloverCanvasEditor {
     return btn;
   }
 
+  private isToolbarItemApplicable(id: ToolbarItemId): boolean {
+    if (id === 'presets') return this.settings.penPresets.length > 0;
+    if (id === 'text' || id === 'pan') return !this.inlineMode;
+    if (id === 'redact' || id === 'crop' || id === 'margins') {
+      return this.doc.kind === 'image-annotation' && !this.inlineMode;
+    }
+    if (id === 'template' || id === 'theme') {
+      return this.doc.kind !== 'image-annotation';
+    }
+    return true;
+  }
+
+  public refreshToolbar(): void {
+    if (this.destroyed || !this.toolbarEl) return;
+    this.closePopover();
+    this.buildToolbar();
+    this.updateUndoRedoButtons();
+    this.updateToolButtonStates();
+    this.updatePresetButtonStates();
+    this.updatePalmButton();
+    this.updateThemeButton();
+    this.updateSaveIndicator();
+    if (!this.inlineMode) {
+      window.requestAnimationFrame(() => this.clampFloatingToolbar());
+    }
+  }
+
   private buildToolbar(): void {
     const tb = this.toolbarEl;
     tb.empty();
     this.toolButtons.clear();
     this.presetButtons.clear();
+    this.palmBtn = null;
+    this.themeBtn = null;
+    this.colorDotEl = null;
+    this.sizeLabelEl = null;
 
     if (!this.inlineMode) {
       const dragHandle = tb.createDiv({
         cls: 'cloverink-drag-handle',
-        attr: { title: 'Drag to move toolbar (double-click to reset)', 'aria-label': 'Move toolbar' },
+        attr: { 'aria-label': 'Drag to move toolbar (double-click to reset)' },
       });
       setIcon(dragHandle, 'grip-vertical');
       this.attachToolbarDrag(dragHandle);
     }
 
-    // History group
-    const histGroup = tb.createDiv({ cls: 'cloverink-btn-group' });
-    this.undoBtn = this.createToolBtn(histGroup, 'undo-2', 'Undo (Ctrl+Z or 2-finger tap)', () =>
-      this.undo()
+    const orderedItems = normalizeToolbarItems(this.settings.toolbarItems).filter((item) =>
+      this.isToolbarItemApplicable(item.id)
     );
-    this.redoBtn = this.createToolBtn(histGroup, 'redo-2', 'Redo (Ctrl+Shift+Z or 3-finger tap)', () =>
-      this.redo()
-    );
+    const visibleItems = orderedItems.filter((item) => item.visible);
 
-    // Pinned favorite pen presets
-    if (this.settings.penPresets.length > 0) {
-      const presetGroup = tb.createDiv({ cls: 'cloverink-btn-group cloverink-preset-group' });
-      for (const preset of this.settings.penPresets) {
-        const pBtn = presetGroup.createEl('button', {
-          cls: 'cloverink-btn cloverink-preset-btn',
-          attr: { type: 'button', title: `${preset.label} (${preset.size}px)` },
-        });
-        const dot = pBtn.createSpan({ cls: 'cloverink-preset-dot' });
-        dot.setCssStyles({ backgroundColor: preset.color });
-        if (preset.tool === 'highlighter') {
-          dot.addClass('is-highlighter');
+    let activeGroup: HTMLElement | null = null;
+    const ensureMainGroup = (): HTMLElement => {
+      if (!activeGroup) {
+        activeGroup = tb.createDiv({ cls: 'cloverink-btn-group' });
+      }
+      return activeGroup;
+    };
+
+    for (const item of visibleItems) {
+      switch (item.id) {
+        case 'history': {
+          activeGroup = null;
+          const histGroup = tb.createDiv({ cls: 'cloverink-btn-group' });
+          this.undoBtn = this.createToolBtn(histGroup, 'undo-2', 'Undo (Ctrl+Z or 2-finger tap)', () =>
+            this.undo()
+          );
+          this.redoBtn = this.createToolBtn(histGroup, 'redo-2', 'Redo (Ctrl+Shift+Z or 3-finger tap)', () =>
+            this.redo()
+          );
+          break;
         }
-        pBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.applyPenPreset(preset, true);
-          this.closePopover();
-        });
-        this.presetButtons.set(preset.id, pBtn);
+        case 'presets': {
+          activeGroup = null;
+          const presetGroup = tb.createDiv({ cls: 'cloverink-btn-group cloverink-preset-group' });
+          for (const preset of this.settings.penPresets) {
+            const pBtn = presetGroup.createEl('button', {
+              cls: 'cloverink-btn cloverink-preset-btn',
+              attr: { type: 'button', 'aria-label': `${preset.label} (${preset.size}px)` },
+            });
+            const dot = pBtn.createSpan({ cls: 'cloverink-preset-dot' });
+            dot.setCssStyles({ backgroundColor: preset.color });
+            if (preset.tool === 'highlighter') {
+              dot.addClass('is-highlighter');
+            }
+            pBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              this.applyPenPreset(preset, true);
+              this.closePopover();
+            });
+            this.presetButtons.set(preset.id, pBtn);
+          }
+          break;
+        }
+        case 'pen': {
+          this.createToolBtn(
+            ensureMainGroup(),
+            'pen-tool',
+            'Pen (P, tap again for nib style)',
+            (btn) => {
+              if (this.activeTool === 'pen') {
+                this.togglePopover('pen', btn, (el) => this.renderPenPopover(el));
+              } else {
+                this.activePresetId = null;
+                this.updatePresetButtonStates();
+                this.setActiveTool('pen');
+                this.closePopover();
+              }
+            },
+            'pen'
+          );
+          break;
+        }
+        case 'highlighter': {
+          this.createToolBtn(
+            ensureMainGroup(),
+            'highlighter',
+            'Highlighter (H)',
+            () => {
+              this.activePresetId = null;
+              this.updatePresetButtonStates();
+              this.setActiveTool('highlighter');
+              this.closePopover();
+            },
+            'highlighter'
+          );
+          break;
+        }
+        case 'eraser': {
+          this.createToolBtn(
+            ensureMainGroup(),
+            'eraser',
+            'Eraser (E, tap again for mode and size)',
+            (btn) => {
+              if (this.activeTool === 'eraser') {
+                this.togglePopover('eraser', btn, (el) => this.renderEraserPopover(el));
+              } else {
+                this.setActiveTool('eraser');
+                this.closePopover();
+              }
+            },
+            'eraser'
+          );
+          break;
+        }
+        case 'style': {
+          const drawGroup = ensureMainGroup();
+          const sizeBtn = drawGroup.createEl('button', {
+            cls: 'cloverink-btn cloverink-color-trigger',
+            attr: { 'aria-label': 'Color and stroke size', type: 'button' },
+          });
+          const dot = sizeBtn.createSpan({ cls: 'cloverink-color-dot' });
+          dot.setCssStyles({ backgroundColor: this.getActiveColor() });
+          this.colorDotEl = dot;
+          this.sizeLabelEl = sizeBtn.createSpan({
+            text: `${this.strokeSize}px`,
+            cls: 'cloverink-size-pill',
+          });
+          sizeBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.togglePopover('style', sizeBtn, (el) => this.renderStylePopover(el, dot));
+          });
+          break;
+        }
+        case 'lasso': {
+          this.createToolBtn(
+            ensureMainGroup(),
+            'lasso',
+            'Select and lasso (L)',
+            () => {
+              this.setActiveTool('lasso');
+              this.closePopover();
+            },
+            'lasso'
+          );
+          break;
+        }
+        case 'text': {
+          this.createToolBtn(
+            ensureMainGroup(),
+            'type',
+            'Text label (T, double-tap existing text to edit)',
+            () => {
+              this.setActiveTool('text');
+              this.closePopover();
+            },
+            'text'
+          );
+          break;
+        }
+        case 'shapes': {
+          this.createToolBtn(
+            ensureMainGroup(),
+            'shapes',
+            'Shapes (Arrow, Line, Rectangle, Ellipse)',
+            (btn) => {
+              this.togglePopover('shapes', btn, (el) => this.renderShapesPopover(el));
+            },
+            'shapes'
+          );
+          break;
+        }
+        case 'redact': {
+          this.createToolBtn(
+            ensureMainGroup(),
+            'eye-off',
+            'Redact (pixelate, blur, or solid)',
+            (btn) => {
+              if (this.activeTool === 'redact') {
+                this.togglePopover('redact', btn, (el) => this.renderRedactPopover(el));
+              } else {
+                this.setActiveTool('redact');
+                this.closePopover();
+              }
+            },
+            'redact'
+          );
+          break;
+        }
+        case 'crop': {
+          this.createToolBtn(
+            ensureMainGroup(),
+            'crop',
+            'Crop image (C)',
+            () => {
+              this.setActiveTool('crop');
+              this.closePopover();
+            },
+            'crop'
+          );
+          break;
+        }
+        case 'margins': {
+          this.createToolBtn(
+            ensureMainGroup(),
+            'maximize-2',
+            'Expandable margins and rotate / flip',
+            (btn) => {
+              this.togglePopover('margins', btn, (el) => this.renderMarginsAndTransformPopover(el));
+            }
+          );
+          break;
+        }
+        case 'template': {
+          this.createToolBtn(
+            ensureMainGroup(),
+            'grid',
+            'Paper template',
+            (btn) => {
+              this.togglePopover('template', btn, (el) => this.renderTemplatePopover(el));
+            }
+          );
+          break;
+        }
+        case 'theme': {
+          this.themeBtn = this.createToolBtn(
+            ensureMainGroup(),
+            'contrast',
+            'Toggle dark and light mode ink adaptation',
+            () => {
+              this.commitDocumentChange({ ...this.doc, adaptToTheme: !this.doc.adaptToTheme });
+              this.updateThemeButton();
+            }
+          );
+          break;
+        }
+        case 'pan': {
+          this.createToolBtn(
+            ensureMainGroup(),
+            'hand',
+            'Pan canvas (or hold Space)',
+            () => {
+              this.setActiveTool('pan');
+              this.closePopover();
+            },
+            'pan'
+          );
+          break;
+        }
+        case 'palm': {
+          this.palmBtn = this.createToolBtn(
+            ensureMainGroup(),
+            'pen-line',
+            'Stylus-only palm rejection',
+            () => {
+              this.userToggledPalmMode = true;
+              this.penOnlyMode = !this.penOnlyMode;
+              this.updatePalmButton();
+              this.syncCanvasTouchAction();
+              this.updateHud();
+            }
+          );
+          break;
+        }
+        case 'ocr': {
+          this.createToolBtn(ensureMainGroup(), 'scan-text', 'OCR text recognition', () => {
+            this.closePopover();
+            this.openOcrModal();
+          });
+          break;
+        }
+        case 'fit': {
+          this.createToolBtn(ensureMainGroup(), 'scan', 'Fit to view (0)', () => {
+            this.fitToView();
+            this.closePopover();
+          });
+          break;
+        }
+        case 'copy': {
+          this.createToolBtn(ensureMainGroup(), 'copy', 'Copy image to clipboard', () => {
+            this.closePopover();
+            void this.copyImageToClipboard();
+          });
+          break;
+        }
+        case 'clear': {
+          this.createToolBtn(ensureMainGroup(), 'trash-2', 'Clear canvas', () => {
+            this.closePopover();
+            this.clearCanvas();
+          });
+          break;
+        }
       }
     }
 
-    // Core 1-line tools
-    const drawGroup = tb.createDiv({ cls: 'cloverink-btn-group' });
-    this.createToolBtn(
-      drawGroup,
-      'pen-tool',
-      'Pen (P, tap again for nib style)',
-      (btn) => {
-        if (this.activeTool === 'pen') {
-          this.togglePopover('pen', btn, (el) => this.renderPenPopover(el));
-        } else {
-          this.activePresetId = null;
-          this.updatePresetButtonStates();
-          this.setActiveTool('pen');
-          this.closePopover();
-        }
-      },
-      'pen'
-    );
-
-    this.createToolBtn(
-      drawGroup,
-      'highlighter',
-      'Highlighter (H)',
-      () => {
-        this.activePresetId = null;
-        this.updatePresetButtonStates();
-        this.setActiveTool('highlighter');
-        this.closePopover();
-      },
-      'highlighter'
-    );
-
-    this.createToolBtn(
-      drawGroup,
-      'eraser',
-      'Eraser (E, tap again for mode and size)',
-      (btn) => {
-        if (this.activeTool === 'eraser') {
-          this.togglePopover('eraser', btn, (el) => this.renderEraserPopover(el));
-        } else {
-          this.setActiveTool('eraser');
-          this.closePopover();
-        }
-      },
-      'eraser'
-    );
-
-    // Color & stroke size trigger (shows live px value)
-    const sizeBtn = drawGroup.createEl('button', {
-      cls: 'cloverink-btn cloverink-color-trigger',
-      attr: { title: 'Color and stroke size', 'aria-label': 'Color and stroke size', type: 'button' },
-    });
-    const dot = sizeBtn.createSpan({ cls: 'cloverink-color-dot' });
-    dot.setCssStyles({ backgroundColor: this.getActiveColor() });
-    this.colorDotEl = dot;
-    this.sizeLabelEl = sizeBtn.createSpan({
-      text: `${this.strokeSize}px`,
-      cls: 'cloverink-size-pill',
-    });
-    sizeBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.togglePopover('style', sizeBtn, (el) => this.renderStylePopover(el, dot));
-    });
-
-    this.createToolBtn(
-      drawGroup,
-      'lasso',
-      'Select and lasso (L)',
-      () => {
-        this.setActiveTool('lasso');
-        this.closePopover();
-      },
-      'lasso'
-    );
-
-    if (!this.inlineMode) {
+    // Overflow "More (...)" menu keeps toolbar strictly single-line
+    const moreItems = orderedItems.filter((item) => !item.visible);
+    if (moreItems.length > 0) {
+      const moreGroup = tb.createDiv({ cls: 'cloverink-btn-group' });
       this.createToolBtn(
-        drawGroup,
-        'type',
-        'Text label (T, double-tap existing text to edit)',
-        () => {
-          this.setActiveTool('text');
-          this.closePopover();
+        moreGroup,
+        'more-horizontal',
+        'More tools and actions',
+        (btn) => {
+          this.togglePopover('more', btn, (el) => this.renderMorePopover(el, btn));
         },
-        'text'
+        'more'
       );
     }
-
-    // Overflow "More (...)" menu keeps toolbar strictly single-line
-    const moreGroup = tb.createDiv({ cls: 'cloverink-btn-group' });
-    this.createToolBtn(
-      moreGroup,
-      'more-horizontal',
-      'More tools (shapes, crop, margins, templates, pointer, OCR)',
-      (btn) => {
-        this.togglePopover('more', btn, (el) => this.renderMorePopover(el, btn));
-      },
-      'more'
-    );
 
     // Save & Actions
     const saveGroup = tb.createDiv({ cls: 'cloverink-btn-group cloverink-save-group' });
     this.saveBtn = saveGroup.createEl('button', {
       cls: 'cloverink-btn cloverink-save-btn mod-cta',
-      attr: { title: this.inlineMode ? 'Save and close inline canvas' : 'Save (Ctrl+S)', type: 'button' },
+      attr: { 'aria-label': this.inlineMode ? 'Save and close inline canvas' : 'Save (Ctrl+S)', type: 'button' },
     });
     setIcon(this.saveBtn, this.inlineMode ? 'check' : 'save');
     this.saveBtn.createSpan({
@@ -761,7 +948,7 @@ export class CloverCanvasEditor {
       this.collapseBtn.empty();
       setIcon(this.collapseBtn, this.toolbarCollapsed ? 'chevron-down' : 'chevron-up');
       this.collapseBtn.setAttribute(
-        'title',
+        'aria-label',
         this.toolbarCollapsed ? 'Expand toolbar' : 'Collapse toolbar (Zen mode)'
       );
     }
@@ -786,7 +973,7 @@ export class CloverCanvasEditor {
       x = Math.max(8, (rootRect.width - tbRect.width) / 2);
       y =
         this.settings.toolbarPosition === 'bottom'
-          ? Math.max(8, rootRect.height - tbRect.height - 12)
+          ? Math.max(8, rootRect.height - tbRect.height - 48)
           : 10;
     }
 
@@ -874,7 +1061,7 @@ export class CloverCanvasEditor {
       type: 'color',
       value: this.color,
       cls: 'cloverink-inline-color',
-      attr: { title: 'Recolor selected' },
+      attr: { 'aria-label': 'Recolor selected' },
     });
     colorInput.addEventListener('change', () => {
       this.recolorSelected(colorInput.value);
@@ -956,7 +1143,7 @@ export class CloverCanvasEditor {
     this.palmBtn.toggleClass('is-active', this.penOnlyMode);
     this.palmBtn.setAttribute('aria-pressed', String(this.penOnlyMode));
     this.palmBtn.setAttribute(
-      'title',
+      'aria-label',
       this.penOnlyMode
         ? 'Palm rejection on: stylus draws, fingers pan and zoom'
         : 'Palm rejection off: 1-finger touch draws'
@@ -968,7 +1155,7 @@ export class CloverCanvasEditor {
     this.themeBtn.toggleClass('is-active', this.doc.adaptToTheme);
     this.themeBtn.setAttribute('aria-pressed', String(this.doc.adaptToTheme));
     this.themeBtn.setAttribute(
-      'title',
+      'aria-label',
       this.doc.adaptToTheme
         ? 'Theme ink adaptation on (adapts to dark and light mode)'
         : 'Theme ink adaptation off (fixed colors)'
@@ -1312,7 +1499,7 @@ export class CloverCanvasEditor {
     for (const c of palette) {
       const sw = swatches.createEl('button', {
         cls: `cloverink-swatch ${this.getActiveColor() === c ? 'is-active' : ''}`,
-        attr: { type: 'button', title: c, 'aria-label': `Color ${c}` },
+        attr: { type: 'button', 'aria-label': `Color ${c}` },
       });
       sw.setCssStyles({ backgroundColor: c });
       sw.addEventListener('click', () => {
@@ -1382,7 +1569,7 @@ export class CloverCanvasEditor {
       const qb = sizeRow.createEl('button', {
         text: qs.label,
         cls: `cloverink-chip ${this.strokeSize === qs.val ? 'is-active' : ''}`,
-        attr: { type: 'button', title: `${qs.val}px` },
+        attr: { type: 'button', 'aria-label': `${qs.val}px` },
       });
       qb.addEventListener('click', () => {
         applySize(qs.val);
@@ -1424,204 +1611,301 @@ export class CloverCanvasEditor {
 
   private renderMorePopover(el: HTMLElement, anchorBtn: HTMLElement): void {
     el.empty();
-    el.createDiv({ text: 'Annotation tools', cls: 'cloverink-pop-title' });
-    const toolsGrid = el.createDiv({ cls: 'cloverink-more-grid' });
+    const hiddenItems = normalizeToolbarItems(this.settings.toolbarItems).filter(
+      (item) => !item.visible && this.isToolbarItemApplicable(item.id)
+    );
 
-    const addMoreItem = (
+    const toolIds = new Set<ToolbarItemId>([
+      'pen',
+      'highlighter',
+      'eraser',
+      'style',
+      'lasso',
+      'text',
+      'shapes',
+      'redact',
+      'crop',
+      'margins',
+      'template',
+      'theme',
+    ]);
+    const toolItems = hiddenItems.filter((i) => toolIds.has(i.id));
+    const actionItems = hiddenItems.filter((i) => !toolIds.has(i.id));
+
+    const makeMoreItem = (
+      grid: HTMLElement,
       icon: string,
       label: string,
       onClick: () => void,
       active = false,
       danger = false
     ) => {
-      const b = toolsGrid.createEl('button', {
+      const b = grid.createEl('button', {
         cls: `cloverink-more-item ${active ? 'is-active' : ''} ${danger ? 'is-danger' : ''}`,
         attr: { type: 'button' },
       });
       setIcon(b, icon);
       b.createSpan({ text: label });
-      b.addEventListener('click', () => onClick());
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onClick();
+      });
       return b;
     };
 
-    addMoreItem('arrow-up-right', 'Arrow', () => {
-      this.setActiveTool('arrow');
-      this.closePopover();
-    }, this.activeTool === 'arrow');
+    if (toolItems.length > 0) {
+      el.createDiv({ text: 'Annotation tools', cls: 'cloverink-pop-title' });
+      const toolsGrid = el.createDiv({ cls: 'cloverink-more-grid' });
 
-    addMoreItem('minus', 'Line', () => {
-      this.setActiveTool('line');
-      this.closePopover();
-    }, this.activeTool === 'line');
-
-    addMoreItem('square', 'Rectangle', () => {
-      this.setActiveTool('rect');
-      this.closePopover();
-    }, this.activeTool === 'rect');
-
-    addMoreItem('circle', 'Ellipse', () => {
-      this.setActiveTool('ellipse');
-      this.closePopover();
-    }, this.activeTool === 'ellipse');
-
-    addMoreItem('circle-dot', 'Step badge', () => {
-      this.setActiveTool('badge');
-      this.closePopover();
-    }, this.activeTool === 'badge');
-
-    addMoreItem('type', 'Text', () => {
-      this.setActiveTool('text');
-      this.closePopover();
-    }, this.activeTool === 'text');
-
-    if (this.doc.kind === 'image-annotation') {
-      addMoreItem('eye-off', 'Redact', () => {
-        this.togglePopover('redact', anchorBtn, (sub) => this.renderRedactPopover(sub));
-      }, this.activeTool === 'redact');
-
-      addMoreItem('crop', 'Crop', () => {
-        this.setActiveTool('crop');
-        this.closePopover();
-      }, this.activeTool === 'crop');
-
-      addMoreItem('maximize-2', 'Margins / rotate', () => {
-        this.togglePopover('margins', anchorBtn, (sub) =>
-          this.renderMarginsAndTransformPopover(sub)
-        );
-      });
-    } else {
-      addMoreItem('grid', 'Template', () => {
-        this.togglePopover('template', anchorBtn, (sub) => this.renderTemplatePopover(sub));
-      });
-
-      addMoreItem(
-        'contrast',
-        this.doc.adaptToTheme ? 'Theme ink: on' : 'Theme ink: off',
-        () => {
-          this.commitDocumentChange({ ...this.doc, adaptToTheme: !this.doc.adaptToTheme });
-          this.renderMorePopover(el, anchorBtn);
-        },
-        this.doc.adaptToTheme
-      );
+      for (const item of toolItems) {
+        switch (item.id) {
+          case 'pen':
+            makeMoreItem(
+              toolsGrid,
+              'pen-tool',
+              'Pen',
+              () => this.togglePopover('pen', anchorBtn, (sub) => this.renderPenPopover(sub)),
+              this.activeTool === 'pen'
+            );
+            break;
+          case 'highlighter':
+            makeMoreItem(
+              toolsGrid,
+              'highlighter',
+              'Highlighter',
+              () => {
+                this.setActiveTool('highlighter');
+                this.closePopover();
+              },
+              this.activeTool === 'highlighter'
+            );
+            break;
+          case 'eraser':
+            makeMoreItem(
+              toolsGrid,
+              'eraser',
+              'Eraser',
+              () => this.togglePopover('eraser', anchorBtn, (sub) => this.renderEraserPopover(sub)),
+              this.activeTool === 'eraser'
+            );
+            break;
+          case 'style':
+            makeMoreItem(
+              toolsGrid,
+              'palette',
+              `Color & ${this.strokeSize}px`,
+              () => {
+                const dotTarget = this.colorDotEl || anchorBtn;
+                this.togglePopover('style', anchorBtn, (sub) => this.renderStylePopover(sub, dotTarget));
+              }
+            );
+            break;
+          case 'lasso':
+            makeMoreItem(
+              toolsGrid,
+              'lasso',
+              'Select / Lasso',
+              () => {
+                this.setActiveTool('lasso');
+                this.closePopover();
+              },
+              this.activeTool === 'lasso'
+            );
+            break;
+          case 'text':
+            makeMoreItem(
+              toolsGrid,
+              'type',
+              'Text',
+              () => {
+                this.setActiveTool('text');
+                this.closePopover();
+              },
+              this.activeTool === 'text'
+            );
+            break;
+          case 'shapes':
+            makeMoreItem(
+              toolsGrid,
+              'arrow-up-right',
+              'Arrow',
+              () => {
+                this.setActiveTool('arrow');
+                this.closePopover();
+              },
+              this.activeTool === 'arrow'
+            );
+            makeMoreItem(
+              toolsGrid,
+              'minus',
+              'Line',
+              () => {
+                this.setActiveTool('line');
+                this.closePopover();
+              },
+              this.activeTool === 'line'
+            );
+            makeMoreItem(
+              toolsGrid,
+              'square',
+              'Rectangle',
+              () => {
+                this.setActiveTool('rect');
+                this.closePopover();
+              },
+              this.activeTool === 'rect'
+            );
+            makeMoreItem(
+              toolsGrid,
+              'circle',
+              'Ellipse',
+              () => {
+                this.setActiveTool('ellipse');
+                this.closePopover();
+              },
+              this.activeTool === 'ellipse'
+            );
+            break;
+          case 'redact':
+            makeMoreItem(
+              toolsGrid,
+              'eye-off',
+              'Redact',
+              () => {
+                this.togglePopover('redact', anchorBtn, (sub) => this.renderRedactPopover(sub));
+              },
+              this.activeTool === 'redact'
+            );
+            break;
+          case 'crop':
+            makeMoreItem(
+              toolsGrid,
+              'crop',
+              'Crop',
+              () => {
+                this.setActiveTool('crop');
+                this.closePopover();
+              },
+              this.activeTool === 'crop'
+            );
+            break;
+          case 'margins':
+            makeMoreItem(toolsGrid, 'maximize-2', 'Margins / rotate', () => {
+              this.togglePopover('margins', anchorBtn, (sub) =>
+                this.renderMarginsAndTransformPopover(sub)
+              );
+            });
+            break;
+          case 'template':
+            makeMoreItem(toolsGrid, 'grid', 'Template', () => {
+              this.togglePopover('template', anchorBtn, (sub) => this.renderTemplatePopover(sub));
+            });
+            break;
+          case 'theme':
+            makeMoreItem(
+              toolsGrid,
+              'contrast',
+              this.doc.adaptToTheme ? 'Theme ink: on' : 'Theme ink: off',
+              () => {
+                this.commitDocumentChange({ ...this.doc, adaptToTheme: !this.doc.adaptToTheme });
+                this.renderMorePopover(el, anchorBtn);
+              },
+              this.doc.adaptToTheme
+            );
+            break;
+        }
+      }
     }
 
-    el.createDiv({ text: 'Canvas and actions', cls: 'cloverink-pop-title cloverink-pop-sep' });
-    const actGrid = el.createDiv({ cls: 'cloverink-more-grid' });
-    const addActItem = (
-      icon: string,
-      label: string,
-      onClick: () => void,
-      active = false,
-      danger = false
-    ) => {
-      const b = actGrid.createEl('button', {
-        cls: `cloverink-more-item ${active ? 'is-active' : ''} ${danger ? 'is-danger' : ''}`,
-        attr: { type: 'button' },
+    if (actionItems.length > 0) {
+      el.createDiv({
+        text: 'Canvas and actions',
+        cls: toolItems.length > 0 ? 'cloverink-pop-title cloverink-pop-sep' : 'cloverink-pop-title',
       });
-      setIcon(b, icon);
-      b.createSpan({ text: label });
-      b.addEventListener('click', () => onClick());
-      return b;
-    };
+      const actGrid = el.createDiv({ cls: 'cloverink-more-grid' });
 
-    if (!this.inlineMode) {
-      addActItem('hand', 'Pan', () => {
-        this.setActiveTool('pan');
-        this.closePopover();
-      }, this.activeTool === 'pan');
+      for (const item of actionItems) {
+        switch (item.id) {
+          case 'history':
+            makeMoreItem(actGrid, 'undo-2', 'Undo', () => {
+              this.undo();
+              this.closePopover();
+            });
+            makeMoreItem(actGrid, 'redo-2', 'Redo', () => {
+              this.redo();
+              this.closePopover();
+            });
+            break;
+          case 'presets':
+            for (const preset of this.settings.penPresets) {
+              makeMoreItem(actGrid, 'pen-tool', preset.label, () => {
+                this.applyPenPreset(preset, true);
+                this.closePopover();
+              });
+            }
+            break;
+          case 'pan':
+            makeMoreItem(
+              actGrid,
+              'hand',
+              'Pan',
+              () => {
+                this.setActiveTool('pan');
+                this.closePopover();
+              },
+              this.activeTool === 'pan'
+            );
+            break;
+          case 'palm':
+            makeMoreItem(
+              actGrid,
+              'pen-line',
+              this.penOnlyMode ? 'Stylus only: on' : 'Stylus only: off',
+              () => {
+                this.userToggledPalmMode = true;
+                this.penOnlyMode = !this.penOnlyMode;
+                this.updatePalmButton();
+                this.syncCanvasTouchAction();
+                this.updateHud();
+                this.renderMorePopover(el, anchorBtn);
+              },
+              this.penOnlyMode
+            );
+            break;
+          case 'ocr':
+            makeMoreItem(actGrid, 'scan-text', 'OCR / search', () => {
+              this.closePopover();
+              this.openOcrModal();
+            });
+            break;
+          case 'fit':
+            makeMoreItem(actGrid, 'scan', 'Fit view', () => {
+              this.fitToView();
+              this.closePopover();
+            });
+            break;
+          case 'copy':
+            makeMoreItem(actGrid, 'copy', 'Copy image', () => {
+              this.closePopover();
+              void this.copyImageToClipboard();
+            });
+            break;
+          case 'clear':
+            makeMoreItem(
+              actGrid,
+              'trash-2',
+              'Clear canvas',
+              () => {
+                this.closePopover();
+                this.clearCanvas();
+              },
+              false,
+              true
+            );
+            break;
+        }
+      }
     }
-
-    addActItem(
-      'pen-line',
-      this.penOnlyMode ? 'Stylus only: on' : 'Stylus only: off',
-      () => {
-        this.userToggledPalmMode = true;
-        this.penOnlyMode = !this.penOnlyMode;
-        this.updatePalmButton();
-        this.syncCanvasTouchAction();
-        this.updateHud();
-        this.renderMorePopover(el, anchorBtn);
-      },
-      this.penOnlyMode
-    );
-
-    addActItem('mouse-pointer', 'Pointer style', () => {
-      this.togglePopover('pointer', anchorBtn, (sub) => this.renderPointerPopover(sub));
-    });
-
-    addActItem('scan-text', 'OCR / search', () => {
-      this.closePopover();
-      this.openOcrModal();
-    });
-
-    addActItem('scan', 'Fit view', () => {
-      this.fitToView();
-      this.closePopover();
-    });
-
-    addActItem('copy', 'Copy image', () => {
-      this.closePopover();
-      void this.copyImageToClipboard();
-    });
-
-    addActItem(
-      'trash-2',
-      'Clear canvas',
-      () => {
-        this.closePopover();
-        this.clearCanvas();
-      },
-      false,
-      true
-    );
-  }
-
-  private renderPointerPopover(el: HTMLElement): void {
-    el.empty();
-    el.createDiv({ text: 'Pointer style', cls: 'cloverink-pop-title' });
-    const row = el.createDiv({ cls: 'cloverink-pop-row' });
-    const styles: { id: PointerStyle; label: string }[] = [
-      { id: 'nib-circle', label: 'Nib circle' },
-      { id: 'small-dot', label: 'Small dot' },
-      { id: 'pen-icon', label: 'Pen tip' },
-      { id: 'crosshair', label: 'Crosshair' },
-    ];
-    for (const st of styles) {
-      const b = row.createEl('button', {
-        text: st.label,
-        cls: `cloverink-chip ${this.settings.pointerStyle === st.id ? 'is-active' : ''}`,
-      });
-      b.addEventListener('click', () => {
-        this.settings.pointerStyle = st.id;
-        this.syncCanvasCursor();
-        this.requestRender();
-        void this.onSaveSettings?.();
-        this.renderPointerPopover(el);
-      });
-    }
-
-    const sizeLabel = el.createDiv({
-      text: `Pointer size: ${this.settings.pointerSize}px`,
-      cls: 'cloverink-pop-sub',
-    });
-    const slider = el.createEl('input', {
-      type: 'range',
-      attr: {
-        min: '3',
-        max: '16',
-        step: '1',
-        value: String(this.settings.pointerSize),
-        'aria-label': 'Pointer size',
-      },
-    });
-    slider.addEventListener('input', () => {
-      this.settings.pointerSize = Number(slider.value);
-      sizeLabel.setText(`Pointer size: ${this.settings.pointerSize}px`);
-      this.requestRender();
-    });
-    slider.addEventListener('change', () => {
-      void this.onSaveSettings?.();
-    });
   }
 
   private async copyImageToClipboard(): Promise<void> {
@@ -1678,6 +1962,7 @@ export class CloverCanvasEditor {
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
+    this.popoverEl.addEventListener('click', (e) => e.stopPropagation());
     this.rootEl.addEventListener('click', this.onRootClick);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -1766,8 +2051,6 @@ export class CloverCanvasEditor {
       this.setActiveTool('lasso');
     } else if (key === 't' && !this.inlineMode) {
       this.setActiveTool('text');
-    } else if (key === 'b' && !this.inlineMode) {
-      this.setActiveTool('badge');
     } else if (key === 'c' && this.doc.kind === 'image-annotation' && !this.inlineMode) {
       this.setActiveTool('crop');
     } else if (key === '0') {
@@ -1984,7 +2267,7 @@ export class CloverCanvasEditor {
       this.syncCanvasCursor();
     }
 
-    // Double-tap / double-click check for direct editing of Text or Badge elements
+    // Double-tap / double-click check for direct editing of Text elements
     const now = Date.now();
     const isDoubleTap =
       this.lastTapScreen !== null &&
@@ -1995,19 +2278,12 @@ export class CloverCanvasEditor {
 
     const pt = this.screenToDoc(e.clientX, e.clientY);
 
-    if (isDoubleTap && (this.activeTool === 'lasso' || this.activeTool === 'text' || this.activeTool === 'badge')) {
+    if (isDoubleTap && (this.activeTool === 'lasso' || this.activeTool === 'text')) {
       const hitText = [...this.doc.elements]
         .reverse()
         .find((el): el is TextElement => el.type === 'text' && hitTestElement(el, pt.x, pt.y, 12 / this.scale));
       if (hitText) {
         this.openInlineTextInput(hitText.x, hitText.y, e.clientX, e.clientY, hitText);
-        return;
-      }
-      const hitBadge = [...this.doc.elements]
-        .reverse()
-        .find((el): el is BadgeElement => el.type === 'badge' && hitTestElement(el, pt.x, pt.y, 12 / this.scale));
-      if (hitBadge) {
-        this.openInlineBadgeInput(hitBadge, e.clientX, e.clientY);
         return;
       }
     }
@@ -2165,33 +2441,6 @@ export class CloverCanvasEditor {
       return;
     }
 
-    if (this.activeTool === 'badge') {
-      const nextNum =
-        this.doc.elements.reduce(
-          (max, el) => (el.type === 'badge' && el.number > max ? el.number : max),
-          0
-        ) + 1;
-      const badge: BadgeElement = {
-        id: generateId(),
-        type: 'badge',
-        x: pt.x,
-        y: pt.y,
-        number: nextNum,
-        color: this.color,
-        textColor: this.color.toLowerCase() === '#ffffff' ? '#111827' : '#ffffff',
-        radius: 16,
-      };
-      this.commitDocumentChange(
-        {
-          ...this.doc,
-          elements: [...this.doc.elements, badge],
-        },
-        badge
-      );
-      this.activePointerId = null;
-      return;
-    }
-
     if (this.activeTool === 'text') {
       this.activePointerId = null;
       const existing = [...this.doc.elements]
@@ -2268,10 +2517,7 @@ export class CloverCanvasEditor {
       this.hoverIsEraser = this.isStylusEraserEvent(e);
       if (
         this.activePointerId === null &&
-        (this.activeTool === 'eraser' ||
-          this.hoverIsEraser ||
-          ((this.activeTool === 'pen' || this.activeTool === 'highlighter') &&
-            this.settings.pointerStyle !== 'crosshair'))
+        (this.activeTool === 'eraser' || this.hoverIsEraser)
       ) {
         this.requestRender();
       }
@@ -2784,7 +3030,7 @@ export class CloverCanvasEditor {
       const sb = sizeBar.createEl('button', {
         text: sp.label,
         cls: `cloverink-mini-btn ${fontSize === sp.val ? 'is-active' : ''}`,
-        attr: { type: 'button', title: `${sp.val}px` },
+        attr: { type: 'button', 'aria-label': `${sp.val}px` },
       });
       sb.addEventListener('click', () => {
         fontSize = sp.val;
@@ -2804,7 +3050,7 @@ export class CloverCanvasEditor {
     const boldBtn = fmtBar.createEl('button', {
       text: 'B',
       cls: `cloverink-mini-btn cloverink-bold-btn ${fontWeight === 'bold' ? 'is-active' : ''}`,
-      attr: { type: 'button', title: 'Bold' },
+      attr: { type: 'button', 'aria-label': 'Bold' },
     });
     boldBtn.addEventListener('click', () => {
       fontWeight = fontWeight === 'bold' ? 'normal' : 'bold';
@@ -2815,7 +3061,7 @@ export class CloverCanvasEditor {
     const italicBtn = fmtBar.createEl('button', {
       text: 'I',
       cls: `cloverink-mini-btn cloverink-italic-btn ${fontStyle === 'italic' ? 'is-active' : ''}`,
-      attr: { type: 'button', title: 'Italic' },
+      attr: { type: 'button', 'aria-label': 'Italic' },
     });
     italicBtn.addEventListener('click', () => {
       fontStyle = fontStyle === 'italic' ? 'normal' : 'italic';
@@ -2844,7 +3090,7 @@ export class CloverCanvasEditor {
     const alignBtn = fmtBar.createEl('button', {
       text: align.toUpperCase()[0],
       cls: 'cloverink-mini-btn',
-      attr: { type: 'button', title: 'Cycle alignment (Left / Center / Right)' },
+      attr: { type: 'button', 'aria-label': 'Cycle alignment (Left / Center / Right)' },
     });
     alignBtn.addEventListener('click', () => {
       const order: TextAlign[] = ['left', 'center', 'right'];
@@ -2875,7 +3121,7 @@ export class CloverCanvasEditor {
       type: 'color',
       value: textColor,
       cls: 'cloverink-inline-color',
-      attr: { title: 'Text color', 'aria-label': 'Text color' },
+      attr: { 'aria-label': 'Text color' },
     });
     colorInput.addEventListener('input', () => {
       textColor = colorInput.value;
@@ -2981,53 +3227,6 @@ export class CloverCanvasEditor {
     window.setTimeout(() => textarea.focus(), 10);
   }
 
-  private openInlineBadgeInput(
-    badge: BadgeElement,
-    clientX: number,
-    clientY: number
-  ): void {
-    this.inlineOverlayEl?.remove();
-    const wrapRect = this.canvasWrapEl.getBoundingClientRect();
-    const overlay = this.canvasWrapEl.createDiv({ cls: 'cloverink-text-overlay' });
-    overlay.setCssStyles({
-      left: `${Math.max(8, Math.min(wrapRect.width - 180, clientX - wrapRect.left))}px`,
-      top: `${Math.max(8, Math.min(wrapRect.height - 90, clientY - wrapRect.top))}px`,
-    });
-
-    overlay.createDiv({ text: 'Edit step number', cls: 'cloverink-pop-title' });
-    const numInput = overlay.createEl('input', {
-      type: 'number',
-      attr: { min: '1', max: '999', value: String(badge.number) },
-      cls: 'cloverink-margin-input',
-    });
-    const actions = overlay.createDiv({ cls: 'cloverink-text-actions' });
-    const apply = () => {
-      const val = Math.max(1, Math.min(999, Math.round(Number(numInput.value) || badge.number)));
-      overlay.remove();
-      this.inlineOverlayEl = null;
-      this.commitDocumentChange({
-        ...this.doc,
-        elements: this.doc.elements.map((e) =>
-          e.id === badge.id ? { ...badge, number: val } : e
-        ),
-      });
-    };
-    actions.createEl('button', { text: 'Update', cls: 'cloverink-mini-btn mod-cta' }).addEventListener('click', apply);
-    actions.createEl('button', { text: 'Cancel', cls: 'cloverink-mini-btn' }).addEventListener('click', () => {
-      overlay.remove();
-      this.inlineOverlayEl = null;
-    });
-    numInput.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter') apply();
-      if (ev.key === 'Escape') {
-        overlay.remove();
-        this.inlineOverlayEl = null;
-      }
-    });
-    this.inlineOverlayEl = overlay;
-    window.setTimeout(() => numInput.focus(), 10);
-  }
-
   private recolorSelected(newColor: string): void {
     if (this.selectedIds.size === 0) return;
     this.commitDocumentChange({
@@ -3128,66 +3327,23 @@ export class CloverCanvasEditor {
       viewportScale: this.scale,
     });
 
-    // Live eraser radius & custom drawing pointer preview
-    if (this.hoverDocPos && !this.isMousePanning && !this.spacePressed) {
+    // Live eraser radius ring
+    if (
+      this.hoverDocPos &&
+      !this.isMousePanning &&
+      !this.spacePressed &&
+      (this.activeTool === 'eraser' || this.hoverIsEraser)
+    ) {
       const inv = 1 / Math.max(0.2, this.scale);
-      if (this.activeTool === 'eraser' || this.hoverIsEraser) {
-        const r = this.eraserRadius / Math.max(0.3, this.scale);
-        ctx.save();
-        ctx.strokeStyle = isDarkTheme ? 'rgba(248, 250, 252, 0.82)' : 'rgba(15, 23, 42, 0.78)';
-        ctx.lineWidth = 1.5 * inv;
-        ctx.setLineDash([4 * inv, 3 * inv]);
-        ctx.beginPath();
-        ctx.arc(this.hoverDocPos.x, this.hoverDocPos.y, r, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      } else if (
-        (this.activeTool === 'pen' || this.activeTool === 'highlighter') &&
-        this.settings.pointerStyle !== 'crosshair'
-      ) {
-        const pStyle = this.settings.pointerStyle;
-        const activeColor = this.getActiveColor();
-        const { x, y } = this.hoverDocPos;
-        ctx.save();
-        if (pStyle === 'nib-circle') {
-          const nibR = Math.max(
-            2.5 * inv,
-            this.activeTool === 'highlighter' ? this.strokeSize * 1.2 : this.strokeSize * 0.5
-          );
-          ctx.fillStyle = activeColor;
-          ctx.globalAlpha = 0.35;
-          ctx.beginPath();
-          ctx.arc(x, y, nibR, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.globalAlpha = 0.9;
-          ctx.strokeStyle = isDarkTheme ? '#f8fafc' : '#0f172a';
-          ctx.lineWidth = 1.2 * inv;
-          ctx.stroke();
-        } else if (pStyle === 'small-dot') {
-          const dotR = (Math.max(3, this.settings.pointerSize) * 0.5) * inv;
-          ctx.fillStyle = activeColor;
-          ctx.strokeStyle = isDarkTheme ? '#0f172a' : '#ffffff';
-          ctx.lineWidth = 1.5 * inv;
-          ctx.beginPath();
-          ctx.arc(x, y, dotR, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        } else if (pStyle === 'pen-icon') {
-          const sz = Math.max(6, this.settings.pointerSize * 1.6) * inv;
-          ctx.translate(x, y);
-          ctx.fillStyle = activeColor;
-          ctx.strokeStyle = isDarkTheme ? '#f8fafc' : '#0f172a';
-          ctx.lineWidth = 1.2 * inv;
-          ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.lineTo(sz * 0.45, -sz);
-          ctx.lineTo(sz, -sz * 0.45);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
+      const r = this.eraserRadius / Math.max(0.3, this.scale);
+      ctx.save();
+      ctx.strokeStyle = isDarkTheme ? 'rgba(248, 250, 252, 0.82)' : 'rgba(15, 23, 42, 0.78)';
+      ctx.lineWidth = 1.5 * inv;
+      ctx.setLineDash([4 * inv, 3 * inv]);
+      ctx.beginPath();
+      ctx.arc(this.hoverDocPos.x, this.hoverDocPos.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     }
 
     ctx.restore();
@@ -3211,18 +3367,27 @@ export class CloverCanvasEditor {
           ocrUpdatedAt: Date.now(),
         };
         this.history.push(this.doc);
-        await this.handleDefaultSave(false, true);
-        if (this.targetFile && this.settings.ocrWriteMarkdownComment) {
-          await this.storage.syncOcrCommentInNote(
-            this.targetFile,
-            text,
-            this.sourceNotePath
-          );
+        const synced =
+          this.targetFile && this.settings.ocrWriteMarkdownComment
+            ? await this.storage.syncOcrCommentInNote(
+                this.targetFile,
+                text,
+                this.sourceNotePath
+              )
+            : false;
+        if (this.dirty || this.doc.kind === 'note' || !synced) {
+          await this.handleDefaultSave(false, true);
+        } else {
+          this.setDirty(false);
         }
-        new Notice('Saved handwriting transcript to search index.');
+        new Notice('Saved OCR search comment.');
       },
       onInsertIntoNote: async (text) => {
-        await this.storage.insertPlainTextInNote(text, this.sourceNotePath);
+        await this.storage.insertPlainTextInNote(
+          text,
+          this.sourceNotePath,
+          this.targetFile
+        );
       },
     }).open();
   }

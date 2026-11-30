@@ -1,6 +1,6 @@
 import { App, MarkdownView, TFile, normalizePath } from 'obsidian';
 import { exportDocumentToRasterBuffer } from '../engine/renderer';
-import { upsertOcrMarkdownComment } from '../ocr/ocrComment';
+import { insertPlainTextUnderEmbed, upsertOcrMarkdownComment } from '../ocr/ocrComment';
 import {
   CloverInkDocument,
   CloverInkSettings,
@@ -553,22 +553,44 @@ export class VaultStorageService {
     return { removedCount, freedBytes };
   }
 
+  private async findTargetNoteFile(
+    preferredNotePath?: string,
+    embedFile?: TFile | null
+  ): Promise<TFile | null> {
+    if (preferredNotePath) {
+      const f = this.app.vault.getFileByPath(preferredNotePath);
+      if (f && f.extension.toLowerCase() === 'md') {
+        return f;
+      }
+    }
+
+    const active = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (active?.file && active.file.extension.toLowerCase() === 'md') {
+      return active.file;
+    }
+
+    if (embedFile) {
+      const mdLeaves = this.app.workspace.getLeavesOfType('markdown');
+      for (const leaf of mdLeaves) {
+        if (leaf.view instanceof MarkdownView && leaf.view.file) {
+          const text = await this.app.vault.cachedRead(leaf.view.file);
+          if (text.includes(embedFile.name)) {
+            return leaf.view.file;
+          }
+        }
+      }
+    }
+
+    return null;
+  }
+
   async syncOcrCommentInNote(
     imageFile: TFile,
     ocrText: string,
     preferredNotePath?: string
   ): Promise<boolean> {
-    let noteFile: TFile | null = null;
-    if (preferredNotePath) {
-      noteFile = this.app.vault.getFileByPath(preferredNotePath);
-    }
+    const noteFile = await this.findTargetNoteFile(preferredNotePath, imageFile);
     if (!noteFile) {
-      const active = this.app.workspace.getActiveViewOfType(MarkdownView);
-      if (active?.file) {
-        noteFile = active.file;
-      }
-    }
-    if (!noteFile || noteFile.extension.toLowerCase() !== 'md') {
       return false;
     }
 
@@ -588,8 +610,27 @@ export class VaultStorageService {
 
   async insertPlainTextInNote(
     text: string,
-    preferredNotePath?: string
+    preferredNotePath?: string,
+    targetFile?: TFile | null
   ): Promise<boolean> {
+    const clean = text.trim();
+    if (!clean) return false;
+
+    const noteFile = await this.findTargetNoteFile(preferredNotePath, targetFile);
+    if (noteFile && targetFile) {
+      const content = await this.app.vault.read(noteFile);
+      const updated = insertPlainTextUnderEmbed(
+        content,
+        targetFile.name,
+        targetFile.path,
+        clean
+      );
+      if (updated !== content) {
+        await this.app.vault.modify(noteFile, updated);
+        return true;
+      }
+    }
+
     let targetView = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (!targetView && preferredNotePath) {
       const leaves = this.app.workspace.getLeavesOfType('markdown');
@@ -602,7 +643,14 @@ export class VaultStorageService {
     }
     if (targetView?.editor) {
       const cursor = targetView.editor.getCursor();
-      targetView.editor.replaceRange(`\n${text}\n`, cursor);
+      targetView.editor.replaceRange(`\n${clean}\n`, cursor);
+      return true;
+    }
+    if (noteFile) {
+      const content = await this.app.vault.read(noteFile);
+      const trimmed = content.replace(/\s+$/, '');
+      const appended = trimmed ? `${trimmed}\n\n${clean}\n` : `${clean}\n`;
+      await this.app.vault.modify(noteFile, appended);
       return true;
     }
     return false;
