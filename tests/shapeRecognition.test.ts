@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { recognizeSmartShape } from '../src/engine/shapeRecognition';
+import { isScribbleEraseGesture, recognizeSmartShape } from '../src/engine/shapeRecognition';
 import { PointTuple } from '../src/types';
 
 describe('shapeRecognition', () => {
@@ -69,5 +69,38 @@ describe('shapeRecognition', () => {
     }
     const shape = recognizeSmartShape(pts, '#111827', 4);
     expect(shape).toBeNull();
+  });
+
+  it('detects dense back-and-forth scribble-to-erase gestures', () => {
+    const pts: PointTuple[] = [];
+    for (let i = 0; i < 6; i++) {
+      const y = 100 + i * 8;
+      pts.push([100, y, 0.5]);
+      pts.push([145, y + 2, 0.5]);
+      pts.push([190, y + 4, 0.5]);
+      pts.push([145, y + 6, 0.5]);
+    }
+    expect(isScribbleEraseGesture(pts)).toBe(true);
+  });
+
+  it('does not trigger scribble-to-erase on normal lines, waves, or circles', () => {
+    const linePts: PointTuple[] = [];
+    for (let i = 0; i <= 12; i++) {
+      linePts.push([i * 15, 50, 0.5]);
+    }
+    expect(isScribbleEraseGesture(linePts)).toBe(false);
+
+    const wavePts: PointTuple[] = [];
+    for (let i = 0; i < 20; i++) {
+      wavePts.push([i * 12, 100 + Math.sin(i * 0.6) * 20, 0.5]);
+    }
+    expect(isScribbleEraseGesture(wavePts)).toBe(false);
+
+    const circlePts: PointTuple[] = [];
+    for (let i = 0; i <= 28; i++) {
+      const a = (i / 28) * Math.PI * 2;
+      circlePts.push([150 + Math.cos(a) * 60, 150 + Math.sin(a) * 60, 0.5]);
+    }
+    expect(isScribbleEraseGesture(circlePts)).toBe(false);
   });
 });

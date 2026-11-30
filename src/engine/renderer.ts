@@ -9,6 +9,7 @@ import {
   ShapeElement,
   StrokeElement,
   TextElement,
+  TextFontFamily,
 } from '../types';
 import {
   getSelectionBounds,
@@ -154,6 +155,20 @@ function drawBadge(ctx: CanvasRenderingContext2D, el: BadgeElement): void {
   ctx.restore();
 }
 
+function resolveCanvasFontFamily(family?: TextFontFamily): string {
+  switch (family) {
+    case 'serif':
+      return 'Georgia, "Times New Roman", serif';
+    case 'mono':
+      return 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    case 'handwriting':
+      return '"Comic Sans MS", "Segoe Print", "Bradley Hand", cursive, sans-serif';
+    case 'sans':
+    default:
+      return '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  }
+}
+
 function drawText(
   ctx: CanvasRenderingContext2D,
   el: TextElement,
@@ -161,31 +176,68 @@ function drawText(
 ): void {
   const lines = el.text.split('\n');
   const lineHeight = el.fontSize * 1.3;
+  const fontWeight = el.fontWeight === 'bold' ? '700' : '400';
+  const fontStyle = el.fontStyle === 'italic' ? 'italic' : 'normal';
+  const fontFamily = resolveCanvasFontFamily(el.fontFamily);
+  const boxStyle = el.boxStyle || (el.bgColor ? 'pill' : 'none');
+  const padX = boxStyle === 'sticky' || boxStyle === 'callout' ? 12 : 8;
+  const padY = boxStyle === 'sticky' || boxStyle === 'callout' ? 10 : 5;
 
   ctx.save();
-  ctx.font = `${el.fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  ctx.font = `${fontStyle} ${fontWeight} ${el.fontSize}px ${fontFamily}`;
   const maxWidth = Math.max(
     12,
     ...lines.map((line) => ctx.measureText(line || ' ').width)
   );
 
-  if (el.bgColor) {
-    const boxW = maxWidth + 16;
-    const boxH = lines.length * lineHeight + 10;
-    ctx.fillStyle = el.bgColor;
+  if (boxStyle !== 'none') {
+    const boxW = maxWidth + padX * 2;
+    const boxH = lines.length * lineHeight + padY * 2;
+    const bx = el.x - padX;
+    const by = el.y - padY;
+    const radius = boxStyle === 'sticky' ? 4 : boxStyle === 'callout' ? 8 : 6;
+
     ctx.beginPath();
     if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect(el.x - 6, el.y - 4, boxW, boxH, 6);
+      ctx.roundRect(bx, by, boxW, boxH, radius);
     } else {
-      ctx.rect(el.x - 6, el.y - 4, boxW, boxH);
+      ctx.rect(bx, by, boxW, boxH);
     }
-    ctx.fill();
+
+    if (boxStyle === 'sticky') {
+      ctx.fillStyle = '#fef08a';
+      ctx.fill();
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else if (boxStyle === 'callout') {
+      ctx.fillStyle = el.bgColor || 'rgba(255, 255, 255, 0.96)';
+      ctx.fill();
+      ctx.strokeStyle = el.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = el.bgColor || 'rgba(255, 255, 255, 0.92)';
+      ctx.fill();
+    }
   }
 
-  ctx.fillStyle = adaptColorForDarkPreview(el.color, darkPreview);
+  const textColor =
+    boxStyle === 'sticky'
+      ? '#111827'
+      : boxStyle !== 'none'
+        ? el.color
+        : adaptColorForDarkPreview(el.color, darkPreview);
+  ctx.fillStyle = textColor;
   ctx.textBaseline = 'top';
+
+  const align = el.align || 'left';
+  ctx.textAlign = align;
+  const drawX =
+    align === 'center' ? el.x + maxWidth / 2 : align === 'right' ? el.x + maxWidth : el.x;
+
   lines.forEach((line, i) => {
-    ctx.fillText(line, el.x + 2, el.y + 2 + i * lineHeight);
+    ctx.fillText(line, drawX, el.y + i * lineHeight);
   });
   ctx.restore();
 }

@@ -7,11 +7,14 @@
 ## Features
 
 ### Stylus-First Ink & Paper
-- **Smooth Vector Ink:** Fountain ink, ballpoint, pencil, and multiply highlighter with 60–120Hz pen input and optional pressure/tilt sensitivity.
+- **Movable 1-Line Floating Toolbar:** Stays on a single clean row (never wraps to 2 lines), drags anywhere on the canvas via its grip handle (double-click the handle to reset), collapses to a compact Zen toggle, and tucks secondary tools into the **`...` More** menu.
+- **Smooth Vector Ink & Quick Stroke Sizes:** Fountain ink, ballpoint, pencil, and multiply highlighter with 60–120Hz pen input, optional pressure/tilt sensitivity, and a live `px` pill on the toolbar (`S/M/L/XL` quick chips, exact `px` input, or slider).
+- **Customizable Canvas Pointer:** Choose between **Nib circle**, **Small dot**, **Pen icon**, or **Crosshair** hover/drawing cursors with adjustable pointer size in settings or from the **`...` More** menu.
 - **4 Pinned Favorite Pen Slots:** Keep your go-to colors and nibs one tap away on the toolbar, and customize them anytime via **Update pinned preset slot**.
+- **Samsung S-Pen & Stylus Hardware Eraser:** Hold the S-Pen side barrel button or flip a Surface/Wacom stylus tail to erase immediately without switching tools.
 - **Smart Auto-Stylus Palm Rejection:** Touch drawing works out of the box on phones and tablets. As soon as a stylus touches the canvas, CloverInk automatically enables **Stylus-only mode** (fingers pan/scroll/zoom without leaving stray marks) — or toggle it manually anytime.
-- **Draw & Hold Smart Shape Snap:** Pause briefly at the end of a pen stroke to snap rough lines, arrows, rectangles, or circles into clean vector shapes.
-- **Paper Templates & Auto-Expanding Pages:** Choose Blank, Dot Grid, Square Grid, Lined, or Cornell Notes templates (optionally embedded in saved SVGs), with pages that automatically grow as you write near the edges.
+- **Famous-App Ease-of-Use Tools:** **Draw & Hold** smart shape snap (lines, arrows, rectangles, ellipses), **ruler-straight highlighter auto-snap**, **Scribble-to-Erase** gesture over mistakes, **1-tap Copy Image to Clipboard**, and undoable **Clear canvas**.
+- **Paper Templates & Auto-Expanding Margins:** Choose Blank, Dot Grid, Square Grid, Lined, or Cornell Notes templates (optionally embedded in saved SVGs). Both handwritten pages and annotated images automatically expand when you write near or past any edge.
 - **Auto Dark & Light Mode Adaptation:** Handwritten SVG notes automatically stay readable when switching between Light and Dark themes.
 
 ### Re-Editable Image Annotations
@@ -19,18 +22,19 @@
   - **Annotated Copy (Non-Destructive Default):** Keeps your original image untouched and creates an annotated `.png` copy with embedded editable strokes.
   - **Smart Overwrite:** Backs up the clean original inside `.cloverink/originals/` and embeds editable strokes into the image so you can still erase, move, or **Restore original image** later.
   - **Permanent Bake (Destructive):** Flattens all edits and redactions directly onto the image with zero metadata or backup — ideal for permanent redaction.
-- **Annotation Callouts:** Arrows, lines, rectangles, ellipses, auto-incrementing numbered step badges (`1, 2, 3`), text labels (with optional pill background), blur / pixelate / solid redaction boxes, non-destructive crop, rotate ±90°, flip H/V, and **expandable canvas margins** to write notes beside or below any image.
+- **Rich Text & Annotation Callouts:** Properly scaled rich **Text Mode** (`S/M/L/XL` + exact `px` size, **Bold**, *Italic*, Sans / Serif / Mono / Handwriting fonts, alignment, and **Pill**, **Sticky Note**, **Callout**, or **None** box styles), arrows, lines, rectangles, ellipses, auto-incrementing numbered step badges (`1, 2, 3`), blur / pixelate / solid redaction boxes, non-destructive crop, rotate ±90°, flip H/V, and expandable canvas margins.
 
 ### Erasable & Direct Object Editing
-- **Dual Eraser:** **Partial (split)** vector eraser cuts through strokes while leaving remaining segments editable, plus a **Whole stroke** eraser and live eraser radius preview ring.
+- **Dual Eraser & Scribble-to-Erase:** **Partial (split)** vector eraser cuts through strokes while leaving remaining segments editable, plus a **Whole stroke** eraser, live eraser radius preview ring, S-Pen/stylus hardware eraser button support, and quick back-and-forth scribble erasing.
 - **Direct Editing & Lasso:** Tap any object to select and move it, drag line/arrow endpoints directly, resize boxes/redactions from any corner, double-tap text labels or numbered badges to edit them in place, or circle multiple strokes with the Lasso tool to move, scale, recolor, or duplicate.
 
 ### Rename-Safe & Uninstall-Safe Inline Drawing
 - Draw directly inside your Markdown note over any embedded `![[...svg]]` or image using the **Draw** button or **Insert inline handwritten canvas** command.
 - Every inline canvas is backed by a standard Markdown image embed (`![[...svg]]`), so renaming files updates links automatically and disabling CloverInk still leaves every drawing visible as a normal image.
 
-### Handwriting OCR & Vault Search
-- Transcribe handwritten notes or annotated images on demand (or opt-in on save) using **Google Gemini Vision**, **OpenAI-compatible / OpenRouter / Local Ollama**, or **Manual offline transcript** mode.
+### Built-In Offline OCR & Vault Search
+- **Built-in Offline OCR (Default, Zero API Setup):** Transcribe handwritten notes or annotated images locally inside Obsidian on PC, tablet, and mobile after a one-time ~8 MB model download cached in `.cloverink/ocr/`. Supports single or combined languages (such as `eng`, `ben`, `deu`, `eng+fra`, `jpn`).
+- **Additional OCR Providers:** Also supports **Google Gemini Vision**, **OpenAI-compatible / OpenRouter / Local Ollama**, and zero-download **Manual** transcript mode.
 - Recognized text is saved inside the file metadata and optionally written into a hidden `%% cloverink-ocr ... %%` comment beneath the embed so Obsidian's global search finds handwritten words while Reading View stays clean.
 
 ---
@@ -59,12 +63,13 @@
 
 ## Touch Gestures & Shortcuts
 
-### Touch & Stylus Gestures
-- **2-finger tap:** Undo
-- **3-finger tap:** Redo
-- **2-finger pinch / drag:** Zoom and pan
-- **1-finger drag (in Stylus-only mode):** Pan full canvas (or scroll Markdown note in inline mode)
-- **Stylus eraser tail / button:** Automatically erases while held
+- **Touch / S-Pen & Stylus gestures:**
+  - **2-finger tap:** Undo
+  - **3-finger tap:** Redo
+  - **2-finger pinch / drag:** Zoom and pan
+  - **1-finger drag (in Stylus-only mode):** Pan full canvas (or scroll Markdown note in inline mode)
+  - **Samsung S-Pen side button / stylus eraser tail:** Automatically erases while held
+  - **Double-click toolbar grip handle:** Reset floating toolbar position
 
 ### Keyboard Shortcuts
 - `Ctrl/Cmd + Z`: Undo
@@ -82,8 +87,9 @@
 
 ## Network Use and Privacy Disclosure
 
-CloverInk works **100% offline by default**. No data leaves your device unless you explicitly run **Handwriting OCR** with a remote provider (or opt in to **Automatically run OCR on save**):
+CloverInk stores all drawings and notes **100% locally inside your vault**. No drawing or image leaves your device unless you explicitly run **Handwriting OCR** with a cloud provider (or opt in to **Automatically run OCR on save**):
 
+- **Built-in Offline OCR (Default):** On your first offline OCR run (or when clicking **Download model** in settings), CloverInk downloads the open-source Tesseract WASM engine and worker (~4 MB from `https://cdn.jsdelivr.net`) plus your selected language model (~4 MB per language from `https://tessdata.projectnaptha.com`) and caches them locally in `.cloverink/ocr/`. All image recognition then runs **100% offline on your device** — your notes and images are never uploaded to any server.
 - **Google Gemini Vision:** Sends a rendered PNG of the active canvas to `https://generativelanguage.googleapis.com` using the API key you enter in settings.
-- **OpenAI-compatible / OpenRouter / Local Ollama:** Sends a rendered PNG to the endpoint URL you configure (point to `http://localhost:11434/v1/chat/completions` with a local vision model for fully offline OCR).
+- **OpenAI-compatible / OpenRouter / Local Ollama:** Sends a rendered PNG to the endpoint URL you configure (point to `http://localhost:11434/v1/chat/completions` with a local vision model for local OCR).
 - **Manual mode:** Makes zero network requests; transcripts are typed or pasted locally and stored only in your vault files.

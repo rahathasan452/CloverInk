@@ -12,6 +12,7 @@ import {
   ShapeElement,
   StrokeElement,
   TextElement,
+  TextFontFamily,
 } from '../types';
 
 function escapeXml(str: string): string {
@@ -121,25 +122,62 @@ function renderBadgeSvg(el: BadgeElement): string {
   );
 }
 
+function resolveSvgFontFamily(family?: TextFontFamily): string {
+  switch (family) {
+    case 'serif':
+      return 'Georgia, Times New Roman, serif';
+    case 'mono':
+      return 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    case 'handwriting':
+      return 'Comic Sans MS, Segoe Print, cursive, sans-serif';
+    case 'sans':
+    default:
+      return 'sans-serif';
+  }
+}
+
 function renderTextSvg(el: TextElement): string {
   const lines = el.text.split('\n');
   const lineHeight = el.fontSize * 1.3;
   const maxChars = Math.max(1, ...lines.map((l) => l.length));
-  const boxW = maxChars * el.fontSize * 0.62 + 16;
-  const boxH = lines.length * lineHeight + 10;
+  const boldMult = el.fontWeight === 'bold' ? 1.07 : 1;
+  const boxStyle = el.boxStyle || (el.bgColor ? 'pill' : 'none');
+  const padX = boxStyle === 'sticky' || boxStyle === 'callout' ? 12 : 8;
+  const padY = boxStyle === 'sticky' || boxStyle === 'callout' ? 10 : 5;
+  const maxWidth = maxChars * el.fontSize * 0.62 * boldMult;
+  const boxW = maxWidth + padX * 2;
+  const boxH = lines.length * lineHeight + padY * 2;
 
   const parts: string[] = ['<g>'];
-  if (el.bgColor) {
+  if (boxStyle !== 'none') {
+    const fill =
+      boxStyle === 'sticky' ? '#fef08a' : el.bgColor || 'rgba(255, 255, 255, 0.92)';
+    const strokeAttr =
+      boxStyle === 'sticky'
+        ? ' stroke="#eab308" stroke-width="1.5"'
+        : boxStyle === 'callout'
+          ? ` stroke="${escapeXml(el.color)}" stroke-width="2"`
+          : '';
+    const rx = boxStyle === 'sticky' ? 4 : boxStyle === 'callout' ? 8 : 6;
     parts.push(
-      `<rect x="${el.x - 6}" y="${el.y - 4}" width="${boxW.toFixed(1)}" height="${boxH.toFixed(1)}" rx="6" fill="${escapeXml(el.bgColor)}"/>`
+      `<rect x="${el.x - padX}" y="${el.y - padY}" width="${boxW.toFixed(1)}" height="${boxH.toFixed(1)}" rx="${rx}" fill="${escapeXml(fill)}"${strokeAttr}/>`
     );
   }
+
+  const align = el.align || 'left';
+  const anchor = align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start';
+  const textX =
+    align === 'center' ? el.x + maxWidth / 2 : align === 'right' ? el.x + maxWidth : el.x;
+  const textColor = boxStyle === 'sticky' ? '#111827' : el.color;
+  const weightAttr = el.fontWeight === 'bold' ? ' font-weight="700"' : '';
+  const styleAttr = el.fontStyle === 'italic' ? ' font-style="italic"' : '';
+
   parts.push(
-    `<text x="${el.x}" y="${el.y + el.fontSize}" fill="${escapeXml(el.color)}" font-family="sans-serif" font-size="${el.fontSize}">`
+    `<text x="${textX.toFixed(1)}" y="${el.y + el.fontSize}" fill="${escapeXml(textColor)}" font-family="${escapeXml(resolveSvgFontFamily(el.fontFamily))}" font-size="${el.fontSize}" text-anchor="${anchor}"${weightAttr}${styleAttr}>`
   );
   lines.forEach((line, i) => {
     const dy = i === 0 ? 0 : lineHeight;
-    parts.push(`<tspan x="${el.x}" dy="${dy}">${escapeXml(line || ' ')}</tspan>`);
+    parts.push(`<tspan x="${textX.toFixed(1)}" dy="${dy}">${escapeXml(line || ' ')}</tspan>`);
   });
   parts.push('</text></g>');
   return parts.join('');

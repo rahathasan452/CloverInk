@@ -1,6 +1,18 @@
 import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import type CloverInkPlugin from './main';
-import { OcrProvider, OpenMode, PaperTemplate, SaveLocationMode, SaveMode } from './types';
+import {
+  clearOfflineOcrCache,
+  ensureOfflineOcrAssets,
+  getOfflineOcrCacheInfo,
+} from './ocr/offlineOcr';
+import {
+  OcrProvider,
+  OpenMode,
+  PaperTemplate,
+  PointerStyle,
+  SaveLocationMode,
+  SaveMode,
+} from './types';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -77,6 +89,59 @@ export class CloverInkSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName('Pointer style')
+      .setDesc('Canvas cursor shown when drawing or erasing.')
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption('nib-circle', 'Dynamic nib circle (matches stroke color and size)')
+          .addOption('small-dot', 'Small precision dot')
+          .addOption('pen-icon', 'Pen nib icon')
+          .addOption('crosshair', 'System crosshair')
+          .setValue(this.plugin.settings.pointerStyle)
+          .onChange(async (value) => {
+            this.plugin.settings.pointerStyle = value as PointerStyle;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Pointer size')
+      .setDesc('Size in pixels for the small precision dot and pen nib pointer (3–16 px).')
+      .addSlider((slider) =>
+        slider
+          .setLimits(3, 16, 1)
+          .setValue(this.plugin.settings.pointerSize)
+          .onChange(async (value) => {
+            this.plugin.settings.pointerSize = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Ruler-straight highlighter snap')
+      .setDesc('Automatically straighten horizontal or vertical highlighter strokes.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.straightHighlighter)
+          .onChange(async (value) => {
+            this.plugin.settings.straightHighlighter = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Scribble-to-erase gesture')
+      .setDesc('Rapidly scribble back and forth over ink strokes to erase them without switching tools.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.scribbleToErase)
+          .onChange(async (value) => {
+            this.plugin.settings.scribbleToErase = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
       .setName('Draw and hold smart shape snap')
       .setDesc('Hold the pen still at the end of a stroke to snap rough lines, arrows, rectangles, or circles into clean shapes.')
       .addToggle((toggle) =>
@@ -89,8 +154,8 @@ export class CloverInkSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName('Auto-expand handwritten canvas')
-      .setDesc('Automatically grow handwritten note pages when writing near the right or bottom edge.')
+      .setName('Auto-expand canvas and image margins')
+      .setDesc('Automatically grow handwritten pages or image margins when writing near the edges.')
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.autoExpandCanvas)
@@ -257,12 +322,13 @@ export class CloverInkSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('OCR provider')
-      .setDesc('Optional vision provider to transcribe handwritten notes into searchable text. Manual mode stays 100% offline.')
+      .setDesc('Built-in offline OCR runs locally (~8 MB one-time download: ~4 MB engine + ~4 MB language model). Manual mode stays completely offline with zero downloads.')
       .addDropdown((dropdown) =>
         dropdown
+          .addOption('offline-builtin', 'Built-in offline OCR (zero API setup)')
           .addOption('gemini', 'Google Gemini Vision (API key)')
           .addOption('openai-compatible', 'OpenAI-compatible / Ollama / OpenRouter')
-          .addOption('manual', 'Manual transcript only (offline)')
+          .addOption('manual', 'Manual transcript only (no model)')
           .setValue(this.plugin.settings.ocrProvider)
           .onChange(async (value) => {
             const nextProvider = value as OcrProvider;
@@ -280,6 +346,72 @@ export class CloverInkSettingTab extends PluginSettingTab {
           })
       );
 
+    if (this.plugin.settings.ocrProvider === 'offline-builtin') {
+      new Setting(containerEl)
+        .setName('Offline OCR language')
+        .setDesc('Tesseract language code(s) separated by + (for example eng, ben, deu, eng+fra, jpn).')
+        .addText((text) =>
+          text
+            .setPlaceholder('eng')
+            .setValue(this.plugin.settings.ocrOfflineLang)
+            .onChange(async (value) => {
+              this.plugin.settings.ocrOfflineLang = value.trim() || 'eng';
+              await this.plugin.saveSettings();
+            })
+        );
+
+      const cacheSetting = new Setting(containerEl)
+        .setName('Offline OCR model cache')
+        .setDesc('Checking cached offline OCR files...');
+
+      void getOfflineOcrCacheInfo(this.app, this.plugin.settings.ocrOfflineLang).then((info) => {
+        cacheSetting.setDesc(
+          info.cached
+            ? `Model cached locally (${formatBytes(info.totalBytes)}). Works 100% offline.`
+            : `Not downloaded yet (${formatBytes(info.totalBytes)} cached). Downloads automatically on first OCR run.`
+        );
+      });
+
+      cacheSetting
+        .addButton((btn) =>
+          btn.setButtonText('Download model').onClick(() => {
+            void (async () => {
+              btn.setDisabled(true);
+              try {
+                await ensureOfflineOcrAssets(
+                  this.app,
+                  this.plugin.settings.ocrOfflineLang,
+                  (msg) => cacheSetting.setDesc(msg)
+                );
+                const updated = await getOfflineOcrCacheInfo(
+                  this.app,
+                  this.plugin.settings.ocrOfflineLang
+                );
+                cacheSetting.setDesc(
+                  `Model cached locally (${formatBytes(updated.totalBytes)}). Works 100% offline.`
+                );
+                new Notice('Offline OCR model downloaded and cached.');
+              } catch (err) {
+                new Notice(
+                  `Download failed: ${err instanceof Error ? err.message : String(err)}`
+                );
+              } finally {
+                btn.setDisabled(false);
+              }
+            })();
+          })
+        )
+        .addButton((btn) =>
+          btn.setButtonText('Clear cache').onClick(() => {
+            void (async () => {
+              await clearOfflineOcrCache(this.app);
+              cacheSetting.setDesc('Offline OCR cache cleared (0 B).');
+              new Notice('Cleared offline OCR cache.');
+            })();
+          })
+        );
+    }
+
     if (this.plugin.settings.ocrProvider === 'openai-compatible') {
       new Setting(containerEl)
         .setName('API endpoint URL')
@@ -296,7 +428,10 @@ export class CloverInkSettingTab extends PluginSettingTab {
         );
     }
 
-    if (this.plugin.settings.ocrProvider !== 'manual') {
+    if (
+      this.plugin.settings.ocrProvider === 'gemini' ||
+      this.plugin.settings.ocrProvider === 'openai-compatible'
+    ) {
       new Setting(containerEl)
         .setName('Model name')
         .setDesc('Vision model ID (for example gemini-2.5-flash, gpt-4o-mini, or llava).')

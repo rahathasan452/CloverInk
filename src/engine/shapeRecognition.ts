@@ -223,3 +223,53 @@ export function recognizeSmartShape(
 
   return null;
 }
+
+/**
+ * Detects a rapid back-and-forth scribble gesture over existing ink so users
+ * can erase mistakes without switching tools.
+ */
+export function isScribbleEraseGesture(points: PointTuple[]): boolean {
+  if (points.length < 10) return false;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of points) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+
+  const diag = Math.hypot(maxX - minX, maxY - minY);
+  if (diag < 20 || diag > 500) return false;
+
+  const totalLen = pathLength(points);
+  if (totalLen < diag * 2.0) return false;
+
+  // Sample direction vectors over >= 8px strides to ignore tiny pointer jitter
+  const dirs: [number, number][] = [];
+  let anchor = points[0];
+  for (let i = 1; i < points.length; i++) {
+    const dx = points[i][0] - anchor[0];
+    const dy = points[i][1] - anchor[1];
+    const d = Math.hypot(dx, dy);
+    if (d >= 8) {
+      dirs.push([dx / d, dy / d]);
+      anchor = points[i];
+    }
+  }
+
+  if (dirs.length < 4) return false;
+
+  let reversals = 0;
+  for (let i = 1; i < dirs.length; i++) {
+    const dot = dirs[i - 1][0] * dirs[i][0] + dirs[i - 1][1] * dirs[i][1];
+    if (dot < -0.45) {
+      reversals++;
+    }
+  }
+
+  return reversals >= 3;
+}

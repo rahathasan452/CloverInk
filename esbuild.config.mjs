@@ -33,6 +33,7 @@ const context = await esbuild.context({
     ...builtinModules,
   ],
   format: "cjs",
+  platform: "browser",
   target: "es2020",
   logLevel: "info",
   sourcemap: prod ? false : "inline",

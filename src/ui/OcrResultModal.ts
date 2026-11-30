@@ -5,7 +5,7 @@ export interface OcrResultModalOptions {
   initialText: string;
   canRunOcr: boolean;
   autoRunOnOpen: boolean;
-  onRunOcr: () => Promise<string>;
+  onRunOcr: (onProgress: (msg: string) => void) => Promise<string>;
   onSaveTranscript: (text: string) => Promise<void>;
   onInsertIntoNote?: (text: string) => Promise<void>;
   onCloseCallback?: () => void;
@@ -113,7 +113,9 @@ export class OcrResultModal extends Modal {
     this.runBtn.disabled = true;
     this.statusEl.setText('Recognizing handwriting...');
     try {
-      const text = await this.opts.onRunOcr();
+      const text = await this.opts.onRunOcr((msg) => {
+        this.statusEl.setText(msg);
+      });
       this.textarea.value = text;
       this.statusEl.setText(
         text ? 'Recognition complete. Review and save to search index.' : 'No text detected.'

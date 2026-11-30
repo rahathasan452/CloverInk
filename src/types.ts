@@ -10,7 +10,15 @@ export type EraserMode = 'stroke' | 'partial';
 
 export type PaperTemplate = 'blank' | 'lined' | 'grid' | 'dot-grid' | 'cornell';
 
-export type OcrProvider = 'gemini' | 'openai-compatible' | 'manual';
+export type OcrProvider = 'offline-builtin' | 'gemini' | 'openai-compatible' | 'manual';
+
+export type PointerStyle = 'nib-circle' | 'small-dot' | 'pen-icon' | 'crosshair';
+
+export type TextFontFamily = 'sans' | 'serif' | 'mono' | 'handwriting';
+
+export type TextBoxStyle = 'none' | 'pill' | 'sticky' | 'callout';
+
+export type TextAlign = 'left' | 'center' | 'right';
 
 export type ToolType =
   | 'pen'
@@ -93,6 +101,11 @@ export interface TextElement {
   color: string;
   fontSize: number;
   bgColor?: string;
+  fontWeight?: 'normal' | 'bold';
+  fontStyle?: 'normal' | 'italic';
+  fontFamily?: TextFontFamily;
+  align?: TextAlign;
+  boxStyle?: TextBoxStyle;
 }
 
 export interface RedactElement {
@@ -167,9 +180,15 @@ export interface CloverInkSettings {
   drawAndHoldSnap: boolean;
   penPresets: PenPreset[];
   toolbarPosition: 'top' | 'bottom';
+  toolbarFloatingPos?: { x: number; y: number } | null;
+  pointerStyle: PointerStyle;
+  pointerSize: number;
+  straightHighlighter: boolean;
+  scribbleToErase: boolean;
   showImageHoverButton: boolean;
   simplificationTolerance: number;
   ocrProvider: OcrProvider;
+  ocrOfflineLang: string;
   ocrApiKey: string;
   ocrEndpoint: string;
   ocrModel: string;
@@ -193,9 +212,15 @@ export const DEFAULT_SETTINGS: CloverInkSettings = {
   drawAndHoldSnap: true,
   penPresets: DEFAULT_PEN_PRESETS.map((p) => ({ ...p })),
   toolbarPosition: 'top',
+  toolbarFloatingPos: null,
+  pointerStyle: 'nib-circle',
+  pointerSize: 7,
+  straightHighlighter: true,
+  scribbleToErase: true,
   showImageHoverButton: true,
   simplificationTolerance: 0.4,
-  ocrProvider: 'gemini',
+  ocrProvider: 'offline-builtin',
+  ocrOfflineLang: 'eng',
   ocrApiKey: '',
   ocrEndpoint: 'https://api.openai.com/v1/chat/completions',
   ocrModel: 'gemini-2.5-flash',

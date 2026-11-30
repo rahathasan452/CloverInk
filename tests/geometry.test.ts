@@ -5,6 +5,7 @@ import {
   scaleElement,
   selectElementsInLasso,
   simplifyPoints,
+  straightenHighlighterPoints,
   translateElement,
 } from '../src/engine/geometry';
 import { HistoryManager } from '../src/engine/history';
@@ -108,5 +109,37 @@ describe('geometry & history', () => {
     expect(history.undo()).toBeNull();
     expect(history.canRedo()).toBe(true);
     expect(history.redo()?.count).toBe(1);
+  });
+
+  it('snaps near-horizontal highlighter strokes flat', () => {
+    const horizPts: PointTuple[] = [];
+    for (let i = 0; i <= 10; i++) {
+      horizPts.push([i * 20, 100 + (i % 2 === 0 ? 4 : -4), 0.5]);
+    }
+    const snappedHoriz = straightenHighlighterPoints(horizPts);
+    expect(snappedHoriz.length).toBeGreaterThanOrEqual(4);
+    const firstY = snappedHoriz[0][1];
+    expect(snappedHoriz.every((p) => Math.abs(p[1] - firstY) < 1e-6)).toBe(true);
+  });
+
+  it('snaps near-vertical highlighter strokes vertical and preserves curved ones', () => {
+    const vertPts: PointTuple[] = [];
+    for (let i = 0; i <= 10; i++) {
+      vertPts.push([200 + (i % 2 === 0 ? 3 : -3), i * 20, 0.5]);
+    }
+    const snappedVert = straightenHighlighterPoints(vertPts);
+    expect(snappedVert.length).toBeGreaterThanOrEqual(4);
+    const firstX = snappedVert[0][0];
+    expect(snappedVert.every((p) => Math.abs(p[0] - firstX) < 1e-6)).toBe(true);
+
+    const curvedPts: PointTuple[] = [
+      [0, 0, 0.5],
+      [0, 80, 0.5],
+      [40, 120, 0.5],
+      [80, 80, 0.5],
+      [80, 0, 0.5],
+    ];
+    const unchanged = straightenHighlighterPoints(curvedPts);
+    expect(unchanged).toBe(curvedPts);
   });
 });

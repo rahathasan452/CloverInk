@@ -1,5 +1,6 @@
-import { requestUrl } from 'obsidian';
+import { App, requestUrl } from 'obsidian';
 import { CloverInkSettings } from '../types';
+import { runOfflineTesseractOcr } from './offlineOcr';
 
 function buildPrompt(languageHint: string): string {
   const base =
@@ -13,6 +14,7 @@ function buildPrompt(languageHint: string): string {
 
 export function isOcrConfigured(settings: CloverInkSettings): boolean {
   if (settings.ocrProvider === 'manual') return false;
+  if (settings.ocrProvider === 'offline-builtin') return true;
   if (settings.ocrProvider === 'gemini') {
     return Boolean(settings.ocrApiKey.trim());
   }
@@ -23,11 +25,22 @@ export function isOcrConfigured(settings: CloverInkSettings): boolean {
 }
 
 export async function runOcrOnBase64Png(
+  app: App,
   base64Png: string,
-  settings: CloverInkSettings
+  settings: CloverInkSettings,
+  onProgress?: (status: string) => void
 ): Promise<string> {
   if (settings.ocrProvider === 'manual') {
     return '';
+  }
+
+  if (settings.ocrProvider === 'offline-builtin') {
+    return await runOfflineTesseractOcr(
+      app,
+      base64Png,
+      settings.ocrOfflineLang || 'eng',
+      onProgress
+    );
   }
 
   const prompt = buildPrompt(settings.ocrLanguageHint);
@@ -35,8 +48,9 @@ export async function runOcrOnBase64Png(
   if (settings.ocrProvider === 'gemini') {
     const apiKey = settings.ocrApiKey.trim();
     if (!apiKey) {
-      throw new Error('Gemini API key is missing. Set it in CloverInk settings or switch OCR provider to Manual.');
+      throw new Error('Gemini API key is missing. Set it in CloverInk settings or switch OCR provider to Built-in offline or Manual.');
     }
+    onProgress?.('Sending image to Gemini Vision...');
     const model = settings.ocrModel.trim() || 'gemini-2.5-flash';
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
@@ -88,6 +102,7 @@ export async function runOcrOnBase64Png(
   if (!endpoint) {
     throw new Error('OCR endpoint URL is missing in CloverInk settings.');
   }
+  onProgress?.('Sending image to OCR endpoint...');
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',

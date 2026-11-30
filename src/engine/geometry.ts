@@ -134,6 +134,52 @@ export function simplifyPoints(points: PointTuple[], tolerance: number): PointTu
   return [points[0], points[end]];
 }
 
+/**
+ * Ruler-straight highlighter snap: if a highlighter stroke is mostly straight,
+ * snaps it into a clean multi-point line (and levels near-horizontal/vertical lines).
+ */
+export function straightenHighlighterPoints(points: PointTuple[]): PointTuple[] {
+  if (points.length < 4) return points;
+
+  const start = points[0];
+  const end = points[points.length - 1];
+  const chord = Math.hypot(end[0] - start[0], end[1] - start[1]);
+  if (chord < 28) return points;
+
+  let totalLen = 0;
+  for (let i = 1; i < points.length; i++) {
+    totalLen += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+  }
+  if (totalLen === 0 || chord / totalLen < 0.84) {
+    return points;
+  }
+
+  let x1 = start[0];
+  let y1 = start[1];
+  let x2 = end[0];
+  let y2 = end[1];
+  const angleDeg = (Math.abs(Math.atan2(y2 - y1, x2 - x1)) * 180) / Math.PI;
+
+  // Snap near-horizontal or near-vertical highlights flat
+  if (angleDeg <= 8 || angleDeg >= 172) {
+    const avgY = (y1 + y2) / 2;
+    y1 = avgY;
+    y2 = avgY;
+  } else if (Math.abs(angleDeg - 90) <= 8) {
+    const avgX = (x1 + x2) / 2;
+    x1 = avgX;
+    x2 = avgX;
+  }
+
+  const steps = Math.max(4, Math.min(20, Math.round(chord / 24)));
+  const out: PointTuple[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    out.push([x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 0.5]);
+  }
+  return out;
+}
+
 export function distToSegmentSq(
   px: number,
   py: number,
@@ -304,13 +350,17 @@ export function getElementBounds(el: CloverElement): Bounds {
     case 'text': {
       const lines = el.text.split('\n');
       const maxChars = Math.max(1, ...lines.map((l) => l.length));
-      const estW = maxChars * el.fontSize * 0.62 + 16;
-      const estH = lines.length * el.fontSize * 1.3 + 12;
+      const boldMult = el.fontWeight === 'bold' ? 1.07 : 1;
+      const boxStyle = el.boxStyle || (el.bgColor ? 'pill' : 'none');
+      const padX = boxStyle === 'sticky' || boxStyle === 'callout' ? 12 : 8;
+      const padY = boxStyle === 'sticky' || boxStyle === 'callout' ? 10 : 5;
+      const estW = maxChars * el.fontSize * 0.62 * boldMult + padX * 2;
+      const estH = lines.length * el.fontSize * 1.3 + padY * 2;
       return {
-        minX: el.x - 6,
-        minY: el.y - 4,
-        maxX: el.x + estW,
-        maxY: el.y + estH,
+        minX: el.x - padX,
+        minY: el.y - padY,
+        maxX: el.x - padX + estW,
+        maxY: el.y - padY + estH,
       };
     }
     case 'redact':

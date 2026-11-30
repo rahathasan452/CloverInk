@@ -296,9 +296,9 @@ export default class CloverInkPlugin extends Plugin {
       initialText: loaded.doc.ocrText || '',
       canRunOcr: canRun,
       autoRunOnOpen: !loaded.doc.ocrText && canRun,
-      onRunOcr: async () => {
+      onRunOcr: async (onProgress) => {
         const b64 = await exportDocumentForOcrBase64(loaded.doc, loaded.baseImage);
-        return await runOcrOnBase64Png(b64, this.settings);
+        return await runOcrOnBase64Png(this.app, b64, this.settings, onProgress);
       },
       onSaveTranscript: async (text) => {
         const updated = {

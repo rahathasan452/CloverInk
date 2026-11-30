@@ -91,4 +91,42 @@ describe('svgCodec', () => {
     expect(parsed?.imageRotation).toBe(90);
     expect(parsed?.flipX).toBe(true);
   });
+
+  it('serializes and round-trips rich text formatting and box styles', () => {
+    const doc = createEmptyDocument('note', 1000, 800, true);
+    doc.elements.push({
+      id: 'rich-text-1',
+      type: 'text',
+      x: 300,
+      y: 240,
+      text: 'Important Note',
+      color: '#111827',
+      fontSize: 32,
+      fontWeight: 'bold',
+      fontStyle: 'italic',
+      fontFamily: 'serif',
+      align: 'center',
+      boxStyle: 'sticky',
+      bgColor: '#fef08a',
+    });
+
+    const svg = serializeDocumentToSvg(doc);
+    expect(svg).toContain('font-weight="700"');
+    expect(svg).toContain('font-style="italic"');
+    expect(svg).toContain('text-anchor="middle"');
+    expect(svg).toContain('<rect ');
+
+    const parsed = parseCloverDataFromSvg(svg);
+    const parsedText = parsed?.elements.find((e) => e.id === 'rich-text-1');
+    expect(parsedText?.type).toBe('text');
+    if (parsedText && parsedText.type === 'text') {
+      expect(parsedText.fontSize).toBe(32);
+      expect(parsedText.fontWeight).toBe('bold');
+      expect(parsedText.fontStyle).toBe('italic');
+      expect(parsedText.fontFamily).toBe('serif');
+      expect(parsedText.align).toBe('center');
+      expect(parsedText.boxStyle).toBe('sticky');
+      expect(parsedText.bgColor).toBe('#fef08a');
+    }
+  });
 });
