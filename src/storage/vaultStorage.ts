@@ -1,5 +1,6 @@
 import { App, MarkdownView, TFile, normalizePath } from 'obsidian';
 import { exportDocumentToRasterBuffer } from '../engine/renderer';
+import { upsertOcrMarkdownComment } from '../ocr/ocrComment';
 import {
   CloverInkDocument,
   CloverInkSettings,
@@ -550,5 +551,60 @@ export class VaultStorageService {
     }
 
     return { removedCount, freedBytes };
+  }
+
+  async syncOcrCommentInNote(
+    imageFile: TFile,
+    ocrText: string,
+    preferredNotePath?: string
+  ): Promise<boolean> {
+    let noteFile: TFile | null = null;
+    if (preferredNotePath) {
+      noteFile = this.app.vault.getFileByPath(preferredNotePath);
+    }
+    if (!noteFile) {
+      const active = this.app.workspace.getActiveViewOfType(MarkdownView);
+      if (active?.file) {
+        noteFile = active.file;
+      }
+    }
+    if (!noteFile || noteFile.extension.toLowerCase() !== 'md') {
+      return false;
+    }
+
+    const content = await this.app.vault.read(noteFile);
+    const updated = upsertOcrMarkdownComment(
+      content,
+      imageFile.name,
+      imageFile.path,
+      ocrText
+    );
+    if (updated === content) {
+      return false;
+    }
+    await this.app.vault.modify(noteFile, updated);
+    return true;
+  }
+
+  async insertPlainTextInNote(
+    text: string,
+    preferredNotePath?: string
+  ): Promise<boolean> {
+    let targetView = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (!targetView && preferredNotePath) {
+      const leaves = this.app.workspace.getLeavesOfType('markdown');
+      for (const leaf of leaves) {
+        if (leaf.view instanceof MarkdownView && leaf.view.file?.path === preferredNotePath) {
+          targetView = leaf.view;
+          break;
+        }
+      }
+    }
+    if (targetView?.editor) {
+      const cursor = targetView.editor.getCursor();
+      targetView.editor.replaceRange(`\n${text}\n`, cursor);
+      return true;
+    }
+    return false;
   }
 }

@@ -1,10 +1,13 @@
 import { Notice, Plugin, TAbstractFile, TFile } from 'obsidian';
+import { exportDocumentForOcrBase64 } from './engine/renderer';
+import { isOcrConfigured, runOcrOnBase64Png } from './ocr/ocrService';
 import { CloverInkSettingTab } from './settings';
 import { VaultStorageService } from './storage/vaultStorage';
-import { CloverInkSettings, DEFAULT_SETTINGS, OpenMode, createEmptyDocument } from './types';
+import { CloverInkSettings, DEFAULT_PEN_PRESETS, DEFAULT_SETTINGS, OpenMode, createEmptyDocument } from './types';
 import { CloverInkModal } from './ui/CloverInkModal';
 import { CloverInkView, VIEW_TYPE_CLOVERINK } from './ui/CloverInkView';
 import { ImageOverlayManager } from './ui/ImageOverlayManager';
+import { OcrResultModal } from './ui/OcrResultModal';
 
 const ANNOTATABLE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg']);
 
@@ -82,6 +85,28 @@ export default class CloverInkPlugin extends Plugin {
       name: 'Annotate image from clipboard',
       callback: () => {
         void this.annotateClipboardImage();
+      },
+    });
+
+    this.addCommand({
+      id: 'run-ocr-active-file',
+      name: 'Run handwriting OCR on active image or note',
+      checkCallback: (checking) => {
+        const activeView = this.app.workspace.getActiveViewOfType(CloverInkView);
+        const activeFile = this.app.workspace.getActiveFile();
+        const validFile =
+          activeFile && ANNOTATABLE_EXTS.has(activeFile.extension.toLowerCase());
+        if (!activeView && !validFile) {
+          return false;
+        }
+        if (!checking) {
+          if (activeView) {
+            activeView.openOcrModal();
+          } else if (activeFile) {
+            void this.runOcrOnVaultFile(activeFile);
+          }
+        }
+        return true;
       },
     });
 
@@ -263,12 +288,49 @@ export default class CloverInkPlugin extends Plugin {
     }
   }
 
+  private async runOcrOnVaultFile(file: TFile): Promise<void> {
+    const loaded = await this.storage.loadFromFile(file);
+    const canRun = isOcrConfigured(this.settings);
+    new OcrResultModal({
+      app: this.app,
+      initialText: loaded.doc.ocrText || '',
+      canRunOcr: canRun,
+      autoRunOnOpen: !loaded.doc.ocrText && canRun,
+      onRunOcr: async () => {
+        const b64 = await exportDocumentForOcrBase64(loaded.doc, loaded.baseImage);
+        return await runOcrOnBase64Png(b64, this.settings);
+      },
+      onSaveTranscript: async (text) => {
+        const updated = {
+          ...loaded.doc,
+          ocrText: text,
+          ocrUpdatedAt: Date.now(),
+        };
+        if (updated.kind === 'note') {
+          await this.storage.saveHandwrittenNote(updated, file);
+        } else {
+          const mode =
+            this.settings.defaultSaveMode === 'permanent-overwrite'
+              ? 'annotated-copy'
+              : this.settings.defaultSaveMode;
+          await this.storage.saveAnnotatedImage(updated, loaded.baseImage, mode, file);
+        }
+        new Notice('Saved handwriting transcript.');
+      },
+      onCloseCallback: () => loaded.dispose(),
+    }).open();
+  }
+
   onunload(): void {
     this.overlayManager?.destroy();
   }
 
   async loadSettings(): Promise<void> {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const saved = (await this.loadData()) as Partial<CloverInkSettings> | null;
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, saved);
+    if (!Array.isArray(this.settings.penPresets) || this.settings.penPresets.length === 0) {
+      this.settings.penPresets = DEFAULT_PEN_PRESETS.map((p) => ({ ...p }));
+    }
   }
 
   async saveSettings(): Promise<void> {

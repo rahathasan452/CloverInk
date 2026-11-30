@@ -551,3 +551,60 @@ export async function exportDocumentToRasterBuffer(
   }
   return blob.arrayBuffer();
 }
+
+export async function exportDocumentForOcrBase64(
+  doc: CloverInkDocument,
+  baseImage: HTMLImageElement | null,
+  maxDimension = 1600
+): Promise<string> {
+  const fullSize = getDocumentCanvasSize(doc);
+  let rx = 0;
+  let ry = 0;
+  let rw = fullSize.width;
+  let rh = fullSize.height;
+
+  if (doc.kind === 'note' && doc.elements.length > 0) {
+    const b = getSelectionBounds(doc.elements);
+    if (b) {
+      const pad = 32;
+      rx = Math.floor(b.minX - pad);
+      ry = Math.floor(b.minY - pad);
+      rw = Math.max(120, Math.ceil(b.maxX + pad - rx));
+      rh = Math.max(120, Math.ceil(b.maxY + pad - ry));
+    }
+  } else if (doc.crop && doc.crop.width > 10 && doc.crop.height > 10) {
+    rx = Math.max(0, Math.round(doc.crop.x));
+    ry = Math.max(0, Math.round(doc.crop.y));
+    rw = Math.min(fullSize.width - rx, Math.round(doc.crop.width));
+    rh = Math.min(fullSize.height - ry, Math.round(doc.crop.height));
+  }
+
+  const maxSide = Math.max(rw, rh);
+  const scale = maxSide > maxDimension ? maxDimension / maxSide : 1;
+  const outW = Math.max(1, Math.round(rw * scale));
+  const outH = Math.max(1, Math.round(rh * scale));
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const ctx = outCanvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Could not acquire 2D canvas context for OCR export.');
+  }
+
+  // Opaque white surface ensures clean contrast for handwriting OCR
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, outW, outH);
+
+  ctx.save();
+  ctx.scale(scale, scale);
+  ctx.translate(-rx, -ry);
+  renderDocumentToCanvas(ctx, { ...doc, exportTemplate: false }, baseImage, {
+    darkModePreview: false,
+    showPaperGrid: false,
+  });
+  ctx.restore();
+
+  const dataUrl = outCanvas.toDataURL('image/png');
+  return dataUrl.replace(/^data:image\/png;base64,/, '');
+}

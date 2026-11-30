@@ -1,6 +1,6 @@
 import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import type CloverInkPlugin from './main';
-import { OpenMode, PaperTemplate, SaveLocationMode, SaveMode } from './types';
+import { OcrProvider, OpenMode, PaperTemplate, SaveLocationMode, SaveMode } from './types';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -253,5 +253,116 @@ export class CloverInkSettingTab extends PluginSettingTab {
         );
       })
     );
+
+    new Setting(containerEl).setName('Handwriting OCR').setHeading();
+
+    new Setting(containerEl)
+      .setName('OCR provider')
+      .setDesc('Optional vision provider to transcribe handwritten notes into searchable text. Manual mode stays 100% offline.')
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption('gemini', 'Google Gemini Vision (API key)')
+          .addOption('openai-compatible', 'OpenAI-compatible / Ollama / OpenRouter')
+          .addOption('manual', 'Manual transcript only (offline)')
+          .setValue(this.plugin.settings.ocrProvider)
+          .onChange(async (value) => {
+            const nextProvider = value as OcrProvider;
+            this.plugin.settings.ocrProvider = nextProvider;
+            if (nextProvider === 'gemini' && this.plugin.settings.ocrModel === 'gpt-4o-mini') {
+              this.plugin.settings.ocrModel = 'gemini-2.5-flash';
+            } else if (
+              nextProvider === 'openai-compatible' &&
+              this.plugin.settings.ocrModel === 'gemini-2.5-flash'
+            ) {
+              this.plugin.settings.ocrModel = 'gpt-4o-mini';
+            }
+            await this.plugin.saveSettings();
+            this.display();
+          })
+      );
+
+    if (this.plugin.settings.ocrProvider === 'openai-compatible') {
+      new Setting(containerEl)
+        .setName('API endpoint URL')
+        .setDesc('Chat completions endpoint (for local Ollama use http://localhost:11434/v1/chat/completions).')
+        .addText((text) =>
+          text
+            .setPlaceholder('https://api.openai.com/v1/chat/completions')
+            .setValue(this.plugin.settings.ocrEndpoint)
+            .onChange(async (value) => {
+              this.plugin.settings.ocrEndpoint =
+                value.trim() || 'https://api.openai.com/v1/chat/completions';
+              await this.plugin.saveSettings();
+            })
+        );
+    }
+
+    if (this.plugin.settings.ocrProvider !== 'manual') {
+      new Setting(containerEl)
+        .setName('Model name')
+        .setDesc('Vision model ID (for example gemini-2.5-flash, gpt-4o-mini, or llava).')
+        .addText((text) =>
+          text
+            .setPlaceholder(
+              this.plugin.settings.ocrProvider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini'
+            )
+            .setValue(this.plugin.settings.ocrModel)
+            .onChange(async (value) => {
+              this.plugin.settings.ocrModel = value.trim();
+              await this.plugin.saveSettings();
+            })
+        );
+
+      new Setting(containerEl)
+        .setName('API key')
+        .setDesc('Stored locally in Obsidian plugin data; leave blank for keyless local Ollama endpoints.')
+        .addText((text) => {
+          text.inputEl.type = 'password';
+          text
+            .setPlaceholder('Enter API key')
+            .setValue(this.plugin.settings.ocrApiKey)
+            .onChange(async (value) => {
+              this.plugin.settings.ocrApiKey = value.trim();
+              await this.plugin.saveSettings();
+            });
+        });
+
+      new Setting(containerEl)
+        .setName('Language or context hint')
+        .setDesc('Optional hint (for example English + math formulas, Bengali, or medical notes).')
+        .addText((text) =>
+          text
+            .setPlaceholder('Optional language hint')
+            .setValue(this.plugin.settings.ocrLanguageHint)
+            .onChange(async (value) => {
+              this.plugin.settings.ocrLanguageHint = value.trim();
+              await this.plugin.saveSettings();
+            })
+        );
+    }
+
+    new Setting(containerEl)
+      .setName('Write hidden search comment in Markdown')
+      .setDesc('Store recognized handwriting inside a hidden %% comment beneath the embed so Obsidian global search indexes it.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.ocrWriteMarkdownComment)
+          .onChange(async (value) => {
+            this.plugin.settings.ocrWriteMarkdownComment = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Automatically run OCR on save')
+      .setDesc('Opt-in: send handwritten notes to the configured OCR provider automatically when saving.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.ocrAutoRunOnSave)
+          .onChange(async (value) => {
+            this.plugin.settings.ocrAutoRunOnSave = value;
+            await this.plugin.saveSettings();
+          })
+      );
   }
 }

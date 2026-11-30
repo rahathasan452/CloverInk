@@ -12,8 +12,13 @@ import {
   translateElement,
 } from '../engine/geometry';
 import { HistoryManager } from '../engine/history';
-import { getDocumentCanvasSize, renderDocumentToCanvas } from '../engine/renderer';
+import {
+  exportDocumentForOcrBase64,
+  getDocumentCanvasSize,
+  renderDocumentToCanvas,
+} from '../engine/renderer';
 import { recognizeSmartShape } from '../engine/shapeRecognition';
+import { isOcrConfigured, runOcrOnBase64Png } from '../ocr/ocrService';
 import { VaultStorageService } from '../storage/vaultStorage';
 import {
   BadgeElement,
@@ -34,6 +39,7 @@ import {
   ToolType,
   generateId,
 } from '../types';
+import { OcrResultModal } from './OcrResultModal';
 import { SaveDialogModal } from './SaveDialogModal';
 
 export interface CloverCanvasEditorOptions {
@@ -634,6 +640,10 @@ export class CloverCanvasEditor {
     }
 
     this.createToolBtn(viewGroup, 'scan', 'Fit to view', () => this.fitToView());
+
+    this.createToolBtn(viewGroup, 'scan-text', 'Recognize handwriting (OCR)', () => {
+      this.openOcrModal();
+    });
 
     // Save & Actions
     const saveGroup = tb.createDiv({ cls: 'cloverink-btn-group cloverink-save-group' });
@@ -2323,9 +2333,79 @@ export class CloverCanvasEditor {
     ctx.restore();
   }
 
-  private async handleDefaultSave(closeAfter: boolean): Promise<void> {
+  public openOcrModal(): void {
+    const canRun = isOcrConfigured(this.settings);
+    new OcrResultModal({
+      app: this.app,
+      initialText: this.doc.ocrText || '',
+      canRunOcr: canRun,
+      autoRunOnOpen: !this.doc.ocrText && canRun,
+      onRunOcr: async () => {
+        const b64 = await exportDocumentForOcrBase64(this.doc, this.baseImage);
+        return await runOcrOnBase64Png(b64, this.settings);
+      },
+      onSaveTranscript: async (text) => {
+        this.doc = {
+          ...this.doc,
+          ocrText: text,
+          ocrUpdatedAt: Date.now(),
+        };
+        this.history.push(this.doc);
+        await this.handleDefaultSave(false, true);
+        if (this.targetFile && this.settings.ocrWriteMarkdownComment) {
+          await this.storage.syncOcrCommentInNote(
+            this.targetFile,
+            text,
+            this.sourceNotePath
+          );
+        }
+        new Notice('Saved handwriting transcript to search index.');
+      },
+      onInsertIntoNote: async (text) => {
+        await this.storage.insertPlainTextInNote(text, this.sourceNotePath);
+      },
+    }).open();
+  }
+
+  private async runAutoOcrAfterSave(savedFile: TFile): Promise<void> {
+    if (!this.settings.ocrAutoRunOnSave || !isOcrConfigured(this.settings)) {
+      return;
+    }
+    try {
+      const b64 = await exportDocumentForOcrBase64(this.doc, this.baseImage);
+      const text = await runOcrOnBase64Png(b64, this.settings);
+      if (!text) return;
+      this.doc = {
+        ...this.doc,
+        ocrText: text,
+        ocrUpdatedAt: Date.now(),
+      };
+      if (this.doc.kind === 'note') {
+        await this.storage.saveHandwrittenNote(this.doc, savedFile, this.sourceNotePath);
+      } else {
+        const mode =
+          this.settings.defaultSaveMode === 'permanent-overwrite'
+            ? 'annotated-copy'
+            : this.settings.defaultSaveMode;
+        await this.storage.saveAnnotatedImage(
+          this.doc,
+          this.baseImage,
+          mode,
+          savedFile,
+          this.sourceNotePath
+        );
+      }
+      if (this.settings.ocrWriteMarkdownComment) {
+        await this.storage.syncOcrCommentInNote(savedFile, text, this.sourceNotePath);
+      }
+    } catch (err) {
+      new Notice(`Auto OCR skipped: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private async handleDefaultSave(closeAfter: boolean, skipAutoOcr = false): Promise<void> {
     if (this.doc.kind === 'note') {
-      await this.performNoteSave(closeAfter);
+      await this.performNoteSave(closeAfter, skipAutoOcr);
       return;
     }
     const mode = this.settings.defaultSaveMode;
@@ -2334,7 +2414,7 @@ export class CloverCanvasEditor {
       return;
     }
     const safeMode = closeAfter && mode === 'permanent-overwrite' ? 'annotated-copy' : mode;
-    await this.performImageSave(safeMode, safeMode === 'annotated-copy', closeAfter);
+    await this.performImageSave(safeMode, safeMode === 'annotated-copy', closeAfter, skipAutoOcr);
   }
 
   private openSaveOptionsModal(): void {
@@ -2379,7 +2459,7 @@ export class CloverCanvasEditor {
     }
   }
 
-  private async performNoteSave(closeAfter: boolean): Promise<void> {
+  private async performNoteSave(closeAfter: boolean, skipAutoOcr = false): Promise<void> {
     try {
       const isNew = !this.targetFile;
       const saved = await this.storage.saveHandwrittenNote(
@@ -2392,6 +2472,12 @@ export class CloverCanvasEditor {
       this.setDirty(false);
       if (isNew) {
         await this.storage.insertEmbedInActiveNote(saved, this.sourceNotePath);
+      }
+      if (this.doc.ocrText && this.settings.ocrWriteMarkdownComment) {
+        await this.storage.syncOcrCommentInNote(saved, this.doc.ocrText, this.sourceNotePath);
+      }
+      if (!skipAutoOcr) {
+        await this.runAutoOcrAfterSave(saved);
       }
       new Notice(`Saved handwritten note: ${saved.name}`);
       this.onSaved?.(saved, this.doc);
@@ -2406,7 +2492,8 @@ export class CloverCanvasEditor {
   private async performImageSave(
     mode: SaveMode,
     updateNoteLink: boolean,
-    closeAfter: boolean
+    closeAfter: boolean,
+    skipAutoOcr = false
   ): Promise<void> {
     if (!this.targetFile) {
       new Notice('No target image file to save.');
@@ -2431,6 +2518,12 @@ export class CloverCanvasEditor {
           this.sourceNotePath,
           originalFile
         );
+      }
+      if (this.doc.ocrText && this.settings.ocrWriteMarkdownComment && mode !== 'permanent-overwrite') {
+        await this.storage.syncOcrCommentInNote(res.file, this.doc.ocrText, this.sourceNotePath);
+      }
+      if (!skipAutoOcr && mode !== 'permanent-overwrite') {
+        await this.runAutoOcrAfterSave(res.file);
       }
 
       const modeLabel =

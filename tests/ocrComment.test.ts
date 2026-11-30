@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { sanitizeOcrText, upsertOcrMarkdownComment } from '../src/ocr/ocrComment';
+
+describe('ocrComment', () => {
+  it('inserts hidden OCR comment right below wiki-link embed', () => {
+    const md = '# Lecture Notes\n\n![[CloverInk-01.svg]]\n\nNext paragraph.';
+    const out = upsertOcrMarkdownComment(
+      md,
+      'CloverInk-01.svg',
+      'attachments/CloverInk-01.svg',
+      'Quadratic equation ax^2 + bx + c = 0'
+    );
+
+    expect(out).toContain('![[CloverInk-01.svg]]\n%% cloverink-ocr-start:CloverInk-01.svg\nQuadratic equation ax^2 + bx + c = 0\ncloverink-ocr-end %%');
+  });
+
+  it('inserts hidden OCR comment right below standard Markdown image embed', () => {
+    const md = 'Diagram:\n![sketch](assets/sketch%201.svg)\nDone.';
+    const out = upsertOcrMarkdownComment(
+      md,
+      'sketch%201.svg',
+      'assets/sketch%201.svg',
+      'Flowchart step 1'
+    );
+
+    expect(out).toContain('![sketch](assets/sketch%201.svg)\n%% cloverink-ocr-start:sketch%201.svg');
+  });
+
+  it('updates an existing OCR comment block without duplicating', () => {
+    const first = upsertOcrMarkdownComment(
+      '![[note.svg]]',
+      'note.svg',
+      'note.svg',
+      'Old text'
+    );
+    const second = upsertOcrMarkdownComment(
+      first,
+      'note.svg',
+      'note.svg',
+      'Updated handwriting text'
+    );
+
+    expect(second).not.toContain('Old text');
+    expect(second).toContain('Updated handwriting text');
+    expect(second.match(/cloverink-ocr-start:note\.svg/g)).toHaveLength(1);
+  });
+
+  it('escapes %% delimiters inside OCR text', () => {
+    expect(sanitizeOcrText('Progress 100%% complete')).toBe('Progress 100% % complete');
+  });
+
+  it('removes existing OCR comment when text is cleared', () => {
+    const withComment = upsertOcrMarkdownComment(
+      '![[note.svg]]\nAfter',
+      'note.svg',
+      'note.svg',
+      'Some notes'
+    );
+    const cleared = upsertOcrMarkdownComment(withComment, 'note.svg', 'note.svg', '   ');
+    expect(cleared).not.toContain('cloverink-ocr-start');
+    expect(cleared).toContain('![[note.svg]]');
+    expect(cleared).toContain('After');
+  });
+});

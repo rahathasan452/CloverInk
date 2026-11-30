@@ -10,6 +10,8 @@ export type EraserMode = 'stroke' | 'partial';
 
 export type PaperTemplate = 'blank' | 'lined' | 'grid' | 'dot-grid' | 'cornell';
 
+export type OcrProvider = 'gemini' | 'openai-compatible' | 'manual';
+
 export type ToolType =
   | 'pen'
   | 'highlighter'
@@ -143,6 +145,8 @@ export interface CloverInkDocument {
   crop?: CropRect;
   sourceImagePath?: string;
   backupOriginalPath?: string;
+  ocrText?: string;
+  ocrUpdatedAt?: number;
   elements: CloverElement[];
   createdAt: number;
   updatedAt: number;
@@ -165,6 +169,13 @@ export interface CloverInkSettings {
   toolbarPosition: 'top' | 'bottom';
   showImageHoverButton: boolean;
   simplificationTolerance: number;
+  ocrProvider: OcrProvider;
+  ocrApiKey: string;
+  ocrEndpoint: string;
+  ocrModel: string;
+  ocrLanguageHint: string;
+  ocrWriteMarkdownComment: boolean;
+  ocrAutoRunOnSave: boolean;
 }
 
 export const DEFAULT_SETTINGS: CloverInkSettings = {
@@ -184,6 +195,13 @@ export const DEFAULT_SETTINGS: CloverInkSettings = {
   toolbarPosition: 'top',
   showImageHoverButton: true,
   simplificationTolerance: 0.4,
+  ocrProvider: 'gemini',
+  ocrApiKey: '',
+  ocrEndpoint: 'https://api.openai.com/v1/chat/completions',
+  ocrModel: 'gemini-2.5-flash',
+  ocrLanguageHint: '',
+  ocrWriteMarkdownComment: true,
+  ocrAutoRunOnSave: false,
 };
 
 export function generateId(): string {
