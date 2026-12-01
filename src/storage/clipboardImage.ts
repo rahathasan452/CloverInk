@@ -3,6 +3,14 @@ export interface ClipboardImageData {
   mimeType: string;
 }
 
+export interface DataTransferSnapshot {
+  types: string[];
+  files: Array<{ file: File; hintMime: string }>;
+  html: string;
+  uriList: string;
+  plain: string;
+}
+
 const IMAGE_EXT_TO_MIME: Record<string, string> = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -13,9 +21,79 @@ const IMAGE_EXT_TO_MIME: Record<string, string> = {
   svg: 'image/svg+xml',
 };
 
-function inferImageMimeFromName(name: string): string | null {
-  const ext = name.split('.').pop()?.toLowerCase() || '';
+export function inferImageMimeFromName(name: string): string | null {
+  const clean = name.split('?')[0].split('#')[0];
+  const dotIdx = clean.lastIndexOf('.');
+  if (dotIdx <= 0) return null;
+  const ext = clean.slice(dotIdx + 1).toLowerCase();
   return IMAGE_EXT_TO_MIME[ext] || null;
+}
+
+/**
+ * Identifies common raster/vector image formats by inspecting leading magic bytes.
+ * Essential on Android/Samsung WebView where copied screenshot File objects often
+ * arrive with empty MIME types ("") and extensionless names ("clip_capture...").
+ */
+export function detectImageMimeFromBytes(buffer: ArrayBuffer): string | null {
+  if (!buffer || buffer.byteLength < 4) return null;
+  const b = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 64));
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    b.length >= 8 &&
+    b[0] === 0x89 &&
+    b[1] === 0x50 &&
+    b[2] === 0x4e &&
+    b[3] === 0x47 &&
+    b[4] === 0x0d &&
+    b[5] === 0x0a &&
+    b[6] === 0x1a &&
+    b[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+
+  // JPEG: FF D8 FF
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
+    return 'image/jpeg';
+  }
+
+  // GIF: GIF87a or GIF89a
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) {
+    return 'image/gif';
+  }
+
+  // WebP: RIFF....WEBP
+  if (
+    b.length >= 12 &&
+    b[0] === 0x52 &&
+    b[1] === 0x49 &&
+    b[2] === 0x46 &&
+    b[3] === 0x46 &&
+    b[8] === 0x57 &&
+    b[9] === 0x45 &&
+    b[10] === 0x42 &&
+    b[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+
+  // BMP: BM
+  if (b[0] === 0x42 && b[1] === 0x4d) {
+    return 'image/bmp';
+  }
+
+  // SVG text check
+  let ascii = '';
+  for (let i = 0; i < b.length; i++) {
+    ascii += String.fromCharCode(b[i]);
+  }
+  const trimmed = ascii.trimStart().toLowerCase();
+  if (trimmed.startsWith('<svg') || (trimmed.startsWith('<?xml') && trimmed.includes('<svg'))) {
+    return 'image/svg+xml';
+  }
+
+  return null;
 }
 
 export function parseImageDataUrl(raw: string): ClipboardImageData | null {
@@ -45,12 +123,102 @@ export function extractImageUriFromHtml(html: string): string | null {
   return rawSrc.replace(/&amp;/gi, '&');
 }
 
+export function extractFirstUriFromList(uriList: string): string | null {
+  if (!uriList) return null;
+  const lines = uriList.split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed && !trimmed.startsWith('#')) {
+      return trimmed;
+    }
+  }
+  return null;
+}
+
+/**
+ * Only allows local/in-memory image URIs (data:, blob:, content:, file:, or Capacitor local bridge)
+ * so we never make unexpected external network requests when inspecting clipboard text.
+ */
+export function isLocalImageUri(uri: string): boolean {
+  const trimmed = uri.trim();
+  if (!trimmed) return false;
+  if (/^data:image\//i.test(trimmed)) return true;
+  if (/^blob:/i.test(trimmed)) return true;
+  if (/^content:\/\//i.test(trimmed)) return true;
+  if (/^file:\/\//i.test(trimmed)) return true;
+  if (/^(?:https?:\/\/localhost(?::\d+)?)?\/_capacitor_file_/i.test(trimmed)) return true;
+  return false;
+}
+
+/**
+ * Detects Samsung One UI / Android screenshot clipboard fallback text labels
+ * (for example "clip_capture_..." or "Clip Capture" or a bare "content://..." URI)
+ * that Android WebView sometimes pastes when direct long-press Paste strips the binary image.
+ */
+export function isSamsungClipCaptureStub(rawText: string): boolean {
+  const trimmed = rawText.trim();
+  if (!trimmed || trimmed.includes('\n') || trimmed.length > 260) return false;
+  if (/^clip[\s_-]*capture[\w\s.-]{0,48}$/i.test(trimmed)) return true;
+  if (/^content:\/\/[^\s]+$/i.test(trimmed)) return true;
+  if (/^file:\/\/[^\s]+\.(?:png|jpe?g|webp|gif|bmp)$/i.test(trimmed)) return true;
+  return false;
+}
+
 function readDataTransferString(dt: DataTransfer, type: string): string {
   try {
     return dt.getData(type) || '';
   } catch {
     return '';
   }
+}
+
+function isCandidateImageFileType(mime: string): boolean {
+  const lower = (mime || '').toLowerCase();
+  return lower.startsWith('image/') || lower === '' || lower === 'application/octet-stream';
+}
+
+/**
+ * Captures DataTransfer files and string payloads synchronously during a paste/beforeinput event
+ * before Chromium/Android WebView clears the DataTransfer object on the next microtask.
+ */
+export function snapshotDataTransfer(dt: DataTransfer | null): DataTransferSnapshot {
+  if (!dt) {
+    return { types: [], files: [], html: '', uriList: '', plain: '' };
+  }
+
+  const files: Array<{ file: File; hintMime: string }> = [];
+  const seen = new Set<File>();
+
+  if (dt.files && dt.files.length > 0) {
+    for (let i = 0; i < dt.files.length; i++) {
+      const f = dt.files[i];
+      if (f && !seen.has(f)) {
+        seen.add(f);
+        files.push({ file: f, hintMime: f.type || '' });
+      }
+    }
+  }
+
+  if (dt.items && dt.items.length > 0) {
+    for (let i = 0; i < dt.items.length; i++) {
+      const item = dt.items[i];
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f && !seen.has(f)) {
+          seen.add(f);
+          files.push({ file: f, hintMime: f.type || item.type || '' });
+        }
+      }
+    }
+  }
+
+  return {
+    types: dt.types ? Array.from(dt.types) : [],
+    files,
+    html: readDataTransferString(dt, 'text/html'),
+    uriList: readDataTransferString(dt, 'text/uri-list'),
+    plain: readDataTransferString(dt, 'text/plain'),
+  };
 }
 
 /**
@@ -62,7 +230,10 @@ export function hasPotentialClipboardImage(dt: DataTransfer | null): boolean {
   if (dt.files && dt.files.length > 0) {
     for (let i = 0; i < dt.files.length; i++) {
       const f = dt.files[i];
-      if (f.type.startsWith('image/') || inferImageMimeFromName(f.name) !== null) {
+      if (
+        isCandidateImageFileType(f.type) ||
+        inferImageMimeFromName(f.name) !== null
+      ) {
         return true;
       }
     }
@@ -71,12 +242,8 @@ export function hasPotentialClipboardImage(dt: DataTransfer | null): boolean {
   if (dt.items && dt.items.length > 0) {
     for (let i = 0; i < dt.items.length; i++) {
       const item = dt.items[i];
-      if (item.kind === 'file' && (item.type.startsWith('image/') || item.type === '')) {
-        if (item.type.startsWith('image/')) return true;
-        const f = item.getAsFile();
-        if (f && (f.type.startsWith('image/') || inferImageMimeFromName(f.name) !== null)) {
-          return true;
-        }
+      if (item.kind === 'file' && isCandidateImageFileType(item.type)) {
+        return true;
       }
     }
   }
@@ -84,69 +251,23 @@ export function hasPotentialClipboardImage(dt: DataTransfer | null): boolean {
   const html = readDataTransferString(dt, 'text/html');
   if (html) {
     const src = extractImageUriFromHtml(html);
-    if (src && /^data:image\//i.test(src)) {
+    if (src && isLocalImageUri(src)) {
       return true;
     }
   }
 
+  const uriList = readDataTransferString(dt, 'text/uri-list');
+  const firstUri = extractFirstUriFromList(uriList);
+  if (firstUri && isLocalImageUri(firstUri)) {
+    return true;
+  }
+
   const plain = readDataTransferString(dt, 'text/plain');
-  if (plain && /^data:image\//i.test(plain.trim())) {
+  if (plain && isLocalImageUri(plain.trim())) {
     return true;
   }
 
   return false;
-}
-
-export async function extractImageFromDataTransfer(
-  dt: DataTransfer | null
-): Promise<ClipboardImageData | null> {
-  if (!dt) return null;
-
-  if (dt.files && dt.files.length > 0) {
-    for (let i = 0; i < dt.files.length; i++) {
-      const f = dt.files[i];
-      const mime = f.type.startsWith('image/') ? f.type : inferImageMimeFromName(f.name);
-      if (mime) {
-        return { buffer: await f.arrayBuffer(), mimeType: mime };
-      }
-    }
-  }
-
-  if (dt.items && dt.items.length > 0) {
-    for (let i = 0; i < dt.items.length; i++) {
-      const item = dt.items[i];
-      if (item.kind === 'file') {
-        const f = item.getAsFile();
-        if (f) {
-          const mime = f.type.startsWith('image/')
-            ? f.type
-            : item.type.startsWith('image/')
-              ? item.type
-              : inferImageMimeFromName(f.name);
-          if (mime) {
-            return { buffer: await f.arrayBuffer(), mimeType: mime };
-          }
-        }
-      }
-    }
-  }
-
-  const html = readDataTransferString(dt, 'text/html');
-  if (html) {
-    const src = extractImageUriFromHtml(html);
-    if (src) {
-      const parsed = parseImageDataUrl(src);
-      if (parsed) return parsed;
-    }
-  }
-
-  const plain = readDataTransferString(dt, 'text/plain');
-  if (plain) {
-    const parsed = parseImageDataUrl(plain);
-    if (parsed) return parsed;
-  }
-
-  return null;
 }
 
 /**
@@ -169,7 +290,7 @@ export async function imageElementToPngBuffer(
       const done = () => resolve();
       img.addEventListener('load', done, { once: true });
       img.addEventListener('error', done, { once: true });
-      window.setTimeout(done, 1500);
+      window.setTimeout(done, 1800);
     });
   }
 
@@ -193,13 +314,111 @@ export async function imageElementToPngBuffer(
   }
 }
 
-interface CapacitorClipboardPlugin {
-  read?: () => Promise<{ value?: string; type?: string }>;
+interface CapacitorBridge {
+  convertFileSrc?: (filePath: string) => string;
+  Plugins?: {
+    Clipboard?: {
+      read?: () => Promise<{ value?: string; type?: string }>;
+    };
+  };
+}
+
+function getCapacitorBridge(): CapacitorBridge | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as { Capacitor?: CapacitorBridge }).Capacitor;
+}
+
+async function decodeLocalUriViaImage(uri: string): Promise<ClipboardImageData | null> {
+  if (typeof window === 'undefined' || typeof createEl !== 'function') return null;
+  const img = createEl('img');
+  img.src = uri;
+  return await imageElementToPngBuffer(img);
+}
+
+export async function loadImageFromLocalUri(uri: string): Promise<ClipboardImageData | null> {
+  const trimmed = uri.trim();
+  if (!isLocalImageUri(trimmed)) return null;
+
+  if (/^data:image\//i.test(trimmed)) {
+    return parseImageDataUrl(trimmed);
+  }
+
+  const candidates: string[] = [];
+  if (/^file:\/\//i.test(trimmed)) {
+    const convert = getCapacitorBridge()?.convertFileSrc;
+    if (typeof convert === 'function') {
+      try {
+        const converted = convert(trimmed);
+        if (converted) candidates.push(converted);
+      } catch {
+        // Ignore Capacitor conversion failure
+      }
+    }
+  }
+  candidates.push(trimmed);
+
+  for (const candidate of candidates) {
+    const decoded = await decodeLocalUriViaImage(candidate);
+    if (decoded) return decoded;
+  }
+
+  return null;
+}
+
+export async function extractImageFromSnapshot(
+  snapshot: DataTransferSnapshot
+): Promise<ClipboardImageData | null> {
+  for (const entry of snapshot.files) {
+    const f = entry.file;
+    if (f.size === 0) continue;
+    try {
+      const buffer = await f.arrayBuffer();
+      const detectedMime =
+        (f.type.startsWith('image/') ? f.type : null) ||
+        (entry.hintMime.startsWith('image/') ? entry.hintMime : null) ||
+        detectImageMimeFromBytes(buffer) ||
+        inferImageMimeFromName(f.name);
+      if (detectedMime) {
+        return { buffer, mimeType: detectedMime };
+      }
+    } catch {
+      // File could not be read; continue trying other candidates
+    }
+  }
+
+  if (snapshot.html) {
+    const src = extractImageUriFromHtml(snapshot.html);
+    if (src) {
+      const loaded = await loadImageFromLocalUri(src);
+      if (loaded) return loaded;
+    }
+  }
+
+  const firstUri = extractFirstUriFromList(snapshot.uriList);
+  if (firstUri) {
+    const loaded = await loadImageFromLocalUri(firstUri);
+    if (loaded) return loaded;
+  }
+
+  if (snapshot.plain) {
+    const loaded = await loadImageFromLocalUri(snapshot.plain);
+    if (loaded) return loaded;
+  }
+
+  return null;
+}
+
+export async function extractImageFromDataTransfer(
+  dt: DataTransfer | null
+): Promise<ClipboardImageData | null> {
+  if (!dt) return null;
+  const snapshot = snapshotDataTransfer(dt);
+  return await extractImageFromSnapshot(snapshot);
 }
 
 /**
- * Attempts silent clipboard image reading via the Web Clipboard API (including HTML data URLs)
- * and, when running inside Capacitor on mobile/tablet, the native Capacitor Clipboard plugin.
+ * Attempts silent clipboard image reading via the Web Clipboard API (including HTML data URLs
+ * and local URIs) and, when running inside Capacitor on mobile/tablet, the native Capacitor plugin.
  */
 export async function readImageFromSystemClipboard(): Promise<ClipboardImageData | null> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.read) {
@@ -209,22 +428,32 @@ export async function readImageFromSystemClipboard(): Promise<ClipboardImageData
         const imgType = item.types.find((t) => t.startsWith('image/'));
         if (imgType) {
           const blob = await item.getType(imgType);
-          return { buffer: await blob.arrayBuffer(), mimeType: imgType };
+          const buffer = await blob.arrayBuffer();
+          const verified = detectImageMimeFromBytes(buffer) || imgType;
+          return { buffer, mimeType: verified };
         }
         if (item.types.includes('text/html')) {
           const blob = await item.getType('text/html');
           const html = await blob.text();
           const src = extractImageUriFromHtml(html);
           if (src) {
-            const parsed = parseImageDataUrl(src);
-            if (parsed) return parsed;
+            const loaded = await loadImageFromLocalUri(src);
+            if (loaded) return loaded;
+          }
+        }
+        if (item.types.includes('text/uri-list')) {
+          const blob = await item.getType('text/uri-list');
+          const uri = extractFirstUriFromList(await blob.text());
+          if (uri) {
+            const loaded = await loadImageFromLocalUri(uri);
+            if (loaded) return loaded;
           }
         }
         if (item.types.includes('text/plain')) {
           const blob = await item.getType('text/plain');
           const txt = await blob.text();
-          const parsed = parseImageDataUrl(txt);
-          if (parsed) return parsed;
+          const loaded = await loadImageFromLocalUri(txt);
+          if (loaded) return loaded;
         }
       }
     } catch {
@@ -232,23 +461,18 @@ export async function readImageFromSystemClipboard(): Promise<ClipboardImageData
     }
   }
 
-  const cap = (
-    window as unknown as {
-      Capacitor?: { Plugins?: { Clipboard?: CapacitorClipboardPlugin } };
-    }
-  ).Capacitor;
-  const capRead = cap?.Plugins?.Clipboard?.read;
+  const capRead = getCapacitorBridge()?.Plugins?.Clipboard?.read;
   if (typeof capRead === 'function') {
     try {
       const res = await capRead();
       const val = res?.value || '';
       if (val) {
-        const direct = parseImageDataUrl(val);
+        const direct = await loadImageFromLocalUri(val);
         if (direct) return direct;
         const src = extractImageUriFromHtml(val);
         if (src) {
-          const parsed = parseImageDataUrl(src);
-          if (parsed) return parsed;
+          const loaded = await loadImageFromLocalUri(src);
+          if (loaded) return loaded;
         }
       }
     } catch {

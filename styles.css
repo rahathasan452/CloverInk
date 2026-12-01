@@ -848,6 +848,88 @@ body.theme-dark img.cloverink-adaptive-svg {
   display: none;
 }
 
+.cloverink-diag-modal {
+  min-width: 300px;
+}
+
+.cloverink-diag-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.cloverink-diag-badge-idle {
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+}
+
+.cloverink-diag-badge-ok {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
+.cloverink-diag-telemetry {
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+  word-break: break-word;
+}
+
+.cloverink-diag-pad {
+  min-height: 108px;
+  padding: 14px;
+  border: 2px solid var(--interactive-accent);
+  border-radius: 10px;
+  background: var(--background-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  touch-action: none;
+  user-select: none;
+  margin-bottom: 10px;
+}
+
+.cloverink-diag-pad-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.cloverink-diag-section-label {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: var(--text-normal);
+}
+
+.cloverink-diag-paste-box {
+  min-height: 54px;
+  padding: 10px 12px;
+  border: 1.5px dashed var(--background-modifier-border-hover);
+  border-radius: 8px;
+  background: var(--background-secondary);
+  margin-bottom: 8px;
+  cursor: text;
+}
+
+.cloverink-diag-log {
+  width: 100%;
+  font-family: var(--font-monospace);
+  font-size: 11px;
+  line-height: 1.4;
+  resize: vertical;
+  background: var(--background-primary-alt);
+  color: var(--text-normal);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 8px;
+}
+
 @media (max-width: 720px) {
   .cloverink-toolbar {
     flex-wrap: nowrap;

@@ -335,6 +335,17 @@ export class CloverInkSettingTab extends PluginSettingTab {
             },
           },
           {
+            name: 'Verify S-Pen and clipboard events',
+            desc: 'Open a live tester to confirm S-Pen detection, check whether Android WebView receives your S-Pen side button, and inspect copied screenshots.',
+            render: (setting) => {
+              setting.addButton((btn) =>
+                btn.setButtonText('Open tester').onClick(() => {
+                  this.plugin.openInputDiagnostics();
+                })
+              );
+            },
+          },
+          {
             name: 'Canvas pointer figure',
             desc: 'Choose the custom pointer shape displayed when drawing or annotating on the canvas.',
             control: {
@@ -766,6 +777,17 @@ export class CloverInkSettingTab extends PluginSettingTab {
             this.plugin.settings.defaultPenOnlyMode = value;
             void this.plugin.saveSettings();
           })
+      );
+
+    new Setting(containerEl)
+      .setName('Verify S-Pen and clipboard events')
+      .setDesc(
+        'Open a live tester to confirm S-Pen detection, check whether Android WebView receives your S-Pen side button, and inspect copied screenshots.'
+      )
+      .addButton((btn) =>
+        btn.setButtonText('Open tester').onClick(() => {
+          this.plugin.openInputDiagnostics();
+        })
       );
 
     new Setting(containerEl)

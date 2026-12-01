@@ -4,9 +4,11 @@ import { isOcrConfigured, runOcrOnBase64Png } from './ocr/ocrService';
 import { CloverInkSettingTab } from './settings';
 import {
   ClipboardImageData,
-  extractImageFromDataTransfer,
+  extractImageFromSnapshot,
   hasPotentialClipboardImage,
+  isSamsungClipCaptureStub,
   readImageFromSystemClipboard,
+  snapshotDataTransfer,
 } from './storage/clipboardImage';
 import { VaultStorageService } from './storage/vaultStorage';
 import {
@@ -21,6 +23,7 @@ import { ClipboardPasteModal } from './ui/ClipboardPasteModal';
 import { CloverInkModal } from './ui/CloverInkModal';
 import { CloverInkView, VIEW_TYPE_CLOVERINK } from './ui/CloverInkView';
 import { ImageOverlayManager } from './ui/ImageOverlayManager';
+import { InputDiagnosticModal } from './ui/InputDiagnosticModal';
 import { OcrResultModal } from './ui/OcrResultModal';
 
 const ANNOTATABLE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg']);
@@ -107,6 +110,14 @@ export default class CloverInkPlugin extends Plugin {
       name: 'Annotate image from clipboard',
       callback: () => {
         void this.pasteClipboardImageIntoNote(true);
+      },
+    });
+
+    this.addCommand({
+      id: 'test-spen-clipboard-diagnostics',
+      name: 'Test S-Pen and clipboard diagnostics',
+      callback: () => {
+        this.openInputDiagnostics();
       },
     });
 
@@ -206,18 +217,43 @@ export default class CloverInkPlugin extends Plugin {
       this.app.workspace.on('editor-paste', (evt, editor, info) => {
         if (evt.defaultPrevented || !this.settings.enableMobileClipboardPaste) return;
         if (!Platform.isMobile) return;
-        if (!hasPotentialClipboardImage(evt.clipboardData)) return;
+        const dt = evt.clipboardData;
+        const hasPotential = hasPotentialClipboardImage(dt);
+        const snapshot = snapshotDataTransfer(dt);
+        const isClipStub = !hasPotential && isSamsungClipCaptureStub(snapshot.plain);
+        if (!hasPotential && !isClipStub) return;
 
         evt.preventDefault();
-        const dt = evt.clipboardData;
         const sourceNotePath = info.file?.path;
         void (async () => {
-          const data = await extractImageFromDataTransfer(dt);
-          if (!data) {
-            new Notice('Could not read pasted clipboard image.');
+          const data =
+            (hasPotential ? await extractImageFromSnapshot(snapshot) : null) ||
+            (await readImageFromSystemClipboard());
+          if (data) {
+            await this.saveAndInsertClipboardImage(data, editor, sourceNotePath, false);
             return;
           }
-          await this.saveAndInsertClipboardImage(data, editor, sourceNotePath, false);
+          if (isClipStub) {
+            new ClipboardPasteModal({
+              app: this.app,
+              openInEditor: false,
+              initialMessage:
+                'Samsung Paste sent a text label instead of the screenshot image. Tap the box above and choose the screenshot from your Samsung Keyboard clipboard bar, or tap Choose image.',
+              fallbackText: snapshot.plain,
+              onImageCaptured: async (captured) => {
+                await this.saveAndInsertClipboardImage(captured, editor, sourceNotePath, false);
+              },
+              onInsertFallbackText: (text) => {
+                editor.replaceSelection(text);
+              },
+            }).open();
+            return;
+          }
+          if (snapshot.plain) {
+            editor.replaceSelection(snapshot.plain);
+          } else {
+            new Notice('Could not read pasted clipboard image.');
+          }
         })();
       })
     );
@@ -245,6 +281,10 @@ export default class CloverInkPlugin extends Plugin {
     );
 
     this.overlayManager.register();
+  }
+
+  openInputDiagnostics(): void {
+    new InputDiagnosticModal(this.app).open();
   }
 
   async openNewHandwrittenNote(overrideMode?: OpenMode): Promise<void> {

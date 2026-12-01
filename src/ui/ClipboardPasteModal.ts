@@ -1,16 +1,21 @@
 import { App, Modal } from 'obsidian';
 import {
   ClipboardImageData,
-  extractImageFromDataTransfer,
+  extractImageFromSnapshot,
   hasPotentialClipboardImage,
   imageElementToPngBuffer,
+  isSamsungClipCaptureStub,
   readImageFromSystemClipboard,
+  snapshotDataTransfer,
 } from '../storage/clipboardImage';
 
 export interface ClipboardPasteModalOptions {
   app: App;
   openInEditor: boolean;
+  initialMessage?: string;
+  fallbackText?: string;
   onImageCaptured: (data: ClipboardImageData) => Promise<void>;
+  onInsertFallbackText?: (text: string) => void;
 }
 
 export class ClipboardPasteModal extends Modal {
@@ -46,6 +51,51 @@ export class ClipboardPasteModal extends Modal {
     return false;
   }
 
+  private handleIncomingDataTransfer(dt: DataTransfer | null, prevent: () => void): void {
+    const snapshot = snapshotDataTransfer(dt);
+    const hasPotential = hasPotentialClipboardImage(dt);
+    const isStub = !hasPotential && isSamsungClipCaptureStub(snapshot.plain);
+
+    if (hasPotential || isStub) {
+      prevent();
+      void (async () => {
+        const extracted =
+          (hasPotential ? await extractImageFromSnapshot(snapshot) : null) ||
+          (await readImageFromSystemClipboard());
+        if (extracted) {
+          await this.handleCaptured(extracted);
+          return;
+        }
+        if (!this.handled) {
+          this.statusEl.setText(
+            isStub
+              ? 'Samsung Paste only sent a text label instead of the screenshot image. Tap the screenshot inside your Samsung Keyboard clipboard bar, or tap Choose image.'
+              : 'Could not decode pasted image. Tap the screenshot from your keyboard clipboard bar or tap Choose image.'
+          );
+        }
+      })();
+      return;
+    }
+
+    // Some Android IMEs insert an <img> element directly into the editable box after paste/beforeinput
+    window.requestAnimationFrame(() => {
+      void this.scanInsertedImages().then((found) => {
+        if (!found && !this.handled) {
+          const textNow = (this.pasteZone.textContent || '').trim();
+          if (isSamsungClipCaptureStub(textNow)) {
+            this.statusEl.setText(
+              'Samsung Paste only sent a text label instead of the screenshot image. Tap the screenshot inside your Samsung Keyboard clipboard bar, or tap Choose image.'
+            );
+          } else {
+            this.statusEl.setText(
+              'No image detected in paste. Tap the image in your keyboard clipboard bar or tap Choose image.'
+            );
+          }
+        }
+      });
+    });
+  }
+
   onOpen(): void {
     const { contentEl } = this;
     contentEl.empty();
@@ -57,7 +107,7 @@ export class ClipboardPasteModal extends Modal {
         : 'Paste clipboard image into note',
     });
     contentEl.createEl('p', {
-      text: 'Tap inside the box below and choose Paste, Ctrl+V, or tap an image from your keyboard clipboard (Samsung Keyboard / Gboard).',
+      text: 'Tap inside the box below, then tap the screenshot in your Samsung Keyboard / Gboard clipboard bar, long-press Paste, or press Ctrl+V.',
       cls: 'cloverink-paste-desc',
     });
 
@@ -75,33 +125,19 @@ export class ClipboardPasteModal extends Modal {
     });
 
     this.statusEl = contentEl.createDiv({ cls: 'cloverink-ocr-status' });
+    if (this.opts.initialMessage) {
+      this.statusEl.setText(this.opts.initialMessage);
+    }
 
     this.pasteZone.addEventListener('paste', (e) => {
-      const dt = e.clipboardData;
-      if (hasPotentialClipboardImage(dt)) {
-        e.preventDefault();
-        void (async () => {
-          const data = await extractImageFromDataTransfer(dt);
-          if (data) {
-            await this.handleCaptured(data);
-          } else if (!this.handled) {
-            this.statusEl.setText(
-              'Could not decode pasted image. Try picking an image or tapping it from your keyboard clipboard.'
-            );
-          }
-        })();
-        return;
+      this.handleIncomingDataTransfer(e.clipboardData, () => e.preventDefault());
+    });
+
+    this.pasteZone.addEventListener('beforeinput', (e) => {
+      const dt = e.dataTransfer;
+      if (dt && (hasPotentialClipboardImage(dt) || isSamsungClipCaptureStub(dt.getData('text/plain')))) {
+        this.handleIncomingDataTransfer(dt, () => e.preventDefault());
       }
-      // Some Android IMEs insert an <img> element directly into the editable box after paste
-      window.requestAnimationFrame(() => {
-        void this.scanInsertedImages().then((found) => {
-          if (!found && !this.handled) {
-            this.statusEl.setText(
-              'No image detected in paste. Try tapping the image in your keyboard clipboard or picking a file.'
-            );
-          }
-        });
-      });
     });
 
     this.pasteZone.addEventListener('input', () => {
@@ -131,7 +167,7 @@ export class ClipboardPasteModal extends Modal {
             return;
           }
           this.statusEl.setText(
-            'Android WebView blocked direct clipboard read. Tap the box above and use Keyboard Clipboard or long-press Paste.'
+            'Android WebView blocked direct clipboard read. Tap the box above and pick the screenshot from your keyboard clipboard bar, or tap Choose image.'
           );
         } finally {
           retryBtn.disabled = false;
@@ -160,6 +196,20 @@ export class ClipboardPasteModal extends Modal {
     pickBtn.addEventListener('click', () => {
       fileInput.click();
     });
+
+    if (this.opts.fallbackText && this.opts.onInsertFallbackText) {
+      const fallbackText = this.opts.fallbackText;
+      const insertFallback = this.opts.onInsertFallbackText;
+      const textBtn = footer.createEl('button', {
+        text: 'Paste as text',
+        attr: { type: 'button' },
+      });
+      textBtn.addEventListener('click', () => {
+        this.handled = true;
+        this.close();
+        insertFallback(fallbackText);
+      });
+    }
 
     const cancelBtn = footer.createEl('button', {
       text: 'Cancel',

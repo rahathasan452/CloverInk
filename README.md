@@ -37,8 +37,9 @@
 - **Direct Note Insertion or Hidden Index:** Click **Insert under image in note** to place recognized text directly beneath the image embed in your Markdown note with zero extra files, or save it inside a hidden `%% cloverink-ocr ... %%` comment for global search.
 
 ### Tablet & Android Clipboard Image Paste
-- **Paste Clipboard Images Directly into Notes:** On Android tablets and phones (where standard clipboard pasting often fails or forces saving to storage first), CloverInk automatically captures pasted images from **Ctrl+V / Long-press Paste** or **Samsung Keyboard / Gboard clipboard history**, saves them cleanly to your vault attachments, and inserts the Markdown image embed.
-- **Quick Paste & Annotate Commands:** Run **Paste image from clipboard into note** (or long-press inside a note and choose **CloverInk: Paste image from clipboard**) or **Annotate image from clipboard**. When Android restricts silent clipboard access, CloverInk opens a quick paste box ready for your keyboard clipboard or long-press Paste.
+- **Paste Clipboard Images & Screenshots Directly into Notes:** On Android tablets and phones (where standard clipboard pasting often fails or pastes text labels like `clip_capture...` when copying screenshots), CloverInk automatically detects raw image bytes, local clipboard URIs, and keyboard clipboard pastes from **Ctrl+V / Long-press Paste** or **Samsung Keyboard / Gboard clipboard history**, saves them cleanly to your vault attachments, and inserts the Markdown image embed.
+- **Quick Paste & Annotate Commands:** Run **Paste image from clipboard into note** (or long-press inside a note and choose **CloverInk: Paste image from clipboard**) or **Annotate image from clipboard**. When Android restricts silent clipboard access or sends a Samsung `clip_capture` stub, CloverInk opens a quick paste box ready for your keyboard clipboard bar or file picker.
+- **Built-in S-Pen & Clipboard Verifier:** Open **Settings → Stylus and canvas → Verify S-Pen and clipboard events** (or run **CloverInk: Test S-Pen and clipboard diagnostics**) to verify live S-Pen detection (`pointerType: pen`, pressure, tilt), check what side-button events your tablet sends to Obsidian, and inspect copied screenshot clipboard payloads.
 
 ---
 
