@@ -36,6 +36,10 @@
 - **Additional OCR Providers:** Also supports **Google Gemini Vision**, **OpenAI-compatible / OpenRouter / Local Ollama**, and zero-download **Manual** transcript mode.
 - **Direct Note Insertion or Hidden Index:** Click **Insert under image in note** to place recognized text directly beneath the image embed in your Markdown note with zero extra files, or save it inside a hidden `%% cloverink-ocr ... %%` comment for global search.
 
+### Tablet & Android Clipboard Image Paste
+- **Paste Clipboard Images Directly into Notes:** On Android tablets and phones (where standard clipboard pasting often fails or forces saving to storage first), CloverInk automatically captures pasted images from **Ctrl+V / Long-press Paste** or **Samsung Keyboard / Gboard clipboard history**, saves them cleanly to your vault attachments, and inserts the Markdown image embed.
+- **Quick Paste & Annotate Commands:** Run **Paste image from clipboard into note** (or long-press inside a note and choose **CloverInk: Paste image from clipboard**) or **Annotate image from clipboard**. When Android restricts silent clipboard access, CloverInk opens a quick paste box ready for your keyboard clipboard or long-press Paste.
+
 ---
 
 ## Installation
@@ -54,7 +58,7 @@
 ## Quick Start Guide
 
 1. **Create a Handwritten Note:** Click the **CloverInk** pen icon in the left ribbon, or run **CloverInk: New handwritten note** / **CloverInk: Insert inline handwritten canvas** from the Command Palette.
-2. **Annotate an Image:** Hover or tap any image in a note and click **Draw** (inline) or the **Expand** icon (workspace tab or modal), or right-click an image in the File Explorer and select **Annotate in CloverInk**.
+2. **Annotate or Paste an Image:** Hover or tap any image in a note and click **Draw** (inline) or the **Expand** icon (workspace tab or modal), right-click an image in the File Explorer, or run **Paste image from clipboard into note** / **Annotate image from clipboard** on PC or Android tablet.
 3. **Choose How to Save an Annotated Image:** Click **Save** to use your default save mode, or click the arrow next to **Save** for **Annotated copy**, **Smart overwrite**, **Permanent bake**, or **Restore original image**.
 4. **Search Handwritten Notes (OCR):** Open **CloverInk** settings under **Handwriting OCR** to choose a provider (or stay in **Manual** offline mode), then click the **Recognize handwriting (OCR)** icon on the toolbar or run **Run handwriting OCR on active image or note**.
 

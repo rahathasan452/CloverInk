@@ -41,6 +41,7 @@ CloverInk sets `"isDesktopOnly": false` in `manifest.json` so it runs across des
   - `history.ts` — Snapshot undo/redo stack.
   - `renderer.ts` — Canvas2D rendering with `WeakMap` `Path2D` stroke caching and `dot-grid` pattern caching, rotated/flipped base image transforms, rich text & box rendering, blur/pixelate redactions, paper templates, and PNG/OCR export.
 - `src/storage/`
+  - `clipboardImage.ts` — Pure browser clipboard/DataTransfer image extractor (handles binary `image/*` blobs, HTML `<img src="data:image/...">`, Android IME `content://` `<img>` canvas capture, and optional runtime Capacitor Clipboard).
   - `pngMetadata.ts` — Pure `Uint8Array`/`DataView` PNG `iTXt` chunk codec with IEEE CRC-32 validation.
   - `svgCodec.ts` — Self-contained `.svg` serialization (including rich text styles & box containers) & `<metadata id="cloverink-data">` parser.
   - `vaultStorage.ts` — Vault/Adapter I/O, Annotated Copy / Smart Overwrite / Permanent Bake, backup restore, orphan backup cleanup, and Markdown OCR comment & direct plain-text embed insertion.
@@ -52,8 +53,8 @@ CloverInk sets `"isDesktopOnly": false` in `manifest.json` so it runs across des
   - `CloverCanvasEditor.ts` — Core Pointer Events canvas editor, editable movable 1-line floating pill toolbar with `"..."` More overflow & Zen collapse, dynamic toolbar icon size CSS vars, custom pointer figure renderer, frame-coalesced vector eraser, inline manual note scrolling (`touch-action: none` for uninterrupted stylus input), rich inline text overlay, auto-expanding image/note margins, popovers, zoom/status HUD, copy-to-clipboard, undoable clear canvas, and shortcuts.
   - `CloverInkView.ts` & `CloverInkModal.ts` — Workspace tab (`ItemView`) and popup (`Modal`) hosts with unsaved-changes confirmation (`UnsavedChangesModal.ts`).
   - `ImageOverlayManager.ts` — Reading View & Live Preview embed enhancer, dark-mode SVG class toggling, and inline canvas mounting.
-  - `SaveDialogModal.ts` & `OcrResultModal.ts` — Save-mode chooser and OCR transcript review modal.
-- `tests/` — Vitest unit test suites (`geometry`, `pngMetadata`, `svgCodec`, `shapeRecognition`, `ocrComment`).
+  - `SaveDialogModal.ts`, `OcrResultModal.ts`, & `ClipboardPasteModal.ts` — Save-mode chooser, OCR transcript review, and mobile/tablet Android IME clipboard paste capture modal.
+- `tests/` — Vitest unit test suites (`geometry`, `pngMetadata`, `svgCodec`, `shapeRecognition`, `ocrComment`, `clipboardImage`).
 
 ---
 

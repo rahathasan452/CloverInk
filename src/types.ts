@@ -291,6 +291,7 @@ export interface CloverInkSettings {
   straightHighlighter: boolean;
   scribbleToErase: boolean;
   showImageHoverButton: boolean;
+  enableMobileClipboardPaste: boolean;
   simplificationTolerance: number;
   ocrProvider: OcrProvider;
   ocrOfflineLang: string;
@@ -325,6 +326,7 @@ export const DEFAULT_SETTINGS: CloverInkSettings = {
   straightHighlighter: true,
   scribbleToErase: true,
   showImageHoverButton: true,
+  enableMobileClipboardPaste: true,
   simplificationTolerance: 0.4,
   ocrProvider: 'offline-builtin',
   ocrOfflineLang: 'eng',

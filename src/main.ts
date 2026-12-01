@@ -1,7 +1,13 @@
-import { Notice, Plugin, TAbstractFile, TFile } from 'obsidian';
+import { Editor, MarkdownView, Notice, Platform, Plugin, TAbstractFile, TFile } from 'obsidian';
 import { exportDocumentForOcrBase64 } from './engine/renderer';
 import { isOcrConfigured, runOcrOnBase64Png } from './ocr/ocrService';
 import { CloverInkSettingTab } from './settings';
+import {
+  ClipboardImageData,
+  extractImageFromDataTransfer,
+  hasPotentialClipboardImage,
+  readImageFromSystemClipboard,
+} from './storage/clipboardImage';
 import { VaultStorageService } from './storage/vaultStorage';
 import {
   CloverInkSettings,
@@ -11,6 +17,7 @@ import {
   createEmptyDocument,
   normalizeToolbarItems,
 } from './types';
+import { ClipboardPasteModal } from './ui/ClipboardPasteModal';
 import { CloverInkModal } from './ui/CloverInkModal';
 import { CloverInkView, VIEW_TYPE_CLOVERINK } from './ui/CloverInkView';
 import { ImageOverlayManager } from './ui/ImageOverlayManager';
@@ -88,10 +95,18 @@ export default class CloverInkPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: 'paste-clipboard-image-in-note',
+      name: 'Paste image from clipboard into note',
+      callback: () => {
+        void this.pasteClipboardImageIntoNote(false);
+      },
+    });
+
+    this.addCommand({
       id: 'annotate-clipboard-image',
       name: 'Annotate image from clipboard',
       callback: () => {
-        void this.annotateClipboardImage();
+        void this.pasteClipboardImageIntoNote(true);
       },
     });
 
@@ -175,6 +190,35 @@ export default class CloverInkPlugin extends Plugin {
               void this.openNewHandwrittenNote();
             });
         });
+
+        menu.addItem((item) => {
+          item
+            .setTitle('CloverInk: Paste image from clipboard')
+            .setIcon('clipboard-paste')
+            .onClick(() => {
+              void this.pasteClipboardImageIntoNote(false, editor, info.file?.path);
+            });
+        });
+      })
+    );
+
+    this.registerEvent(
+      this.app.workspace.on('editor-paste', (evt, editor, info) => {
+        if (evt.defaultPrevented || !this.settings.enableMobileClipboardPaste) return;
+        if (!Platform.isMobile) return;
+        if (!hasPotentialClipboardImage(evt.clipboardData)) return;
+
+        evt.preventDefault();
+        const dt = evt.clipboardData;
+        const sourceNotePath = info.file?.path;
+        void (async () => {
+          const data = await extractImageFromDataTransfer(dt);
+          if (!data) {
+            new Notice('Could not read pasted clipboard image.');
+            return;
+          }
+          await this.saveAndInsertClipboardImage(data, editor, sourceNotePath, false);
+        })();
       })
     );
 
@@ -255,44 +299,60 @@ export default class CloverInkPlugin extends Plugin {
     await this.app.workspace.revealLeaf(leaf);
   }
 
-  private async annotateClipboardImage(): Promise<void> {
-    if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
-      new Notice('Clipboard image reading is not supported on this platform.');
+  private async saveAndInsertClipboardImage(
+    data: ClipboardImageData,
+    targetEditor?: Editor | null,
+    sourceNotePath?: string,
+    openInEditor = false
+  ): Promise<void> {
+    const resolvedNotePath = sourceNotePath || this.app.workspace.getActiveFile()?.path;
+    const timestamp = new Date()
+      .toISOString()
+      .replace(/[:.]/g, '-')
+      .slice(0, 19);
+    const savedFile = await this.storage.saveImageBuffer(
+      data.buffer,
+      data.mimeType,
+      `CloverInk-Clip-${timestamp}`,
+      resolvedNotePath
+    );
+
+    if (targetEditor && resolvedNotePath) {
+      const embed = `!${this.app.fileManager.generateMarkdownLink(savedFile, resolvedNotePath)}`;
+      targetEditor.replaceSelection(`${embed}\n`);
+    } else if (resolvedNotePath) {
+      await this.storage.insertEmbedInActiveNote(savedFile, resolvedNotePath);
+    }
+
+    new Notice(`Pasted clipboard image: ${savedFile.name}`);
+    if (openInEditor) {
+      await this.openCloverEditor(savedFile, resolvedNotePath);
+    }
+  }
+
+  private async pasteClipboardImageIntoNote(
+    openInEditor: boolean,
+    explicitEditor?: Editor,
+    explicitNotePath?: string
+  ): Promise<void> {
+    const activeMd = this.app.workspace.getActiveViewOfType(MarkdownView);
+    const targetEditor = explicitEditor || activeMd?.editor || null;
+    const sourceNotePath =
+      explicitNotePath || activeMd?.file?.path || this.app.workspace.getActiveFile()?.path;
+
+    const silent = await readImageFromSystemClipboard();
+    if (silent) {
+      await this.saveAndInsertClipboardImage(silent, targetEditor, sourceNotePath, openInEditor);
       return;
     }
 
-    try {
-      const items = await navigator.clipboard.read();
-      for (const item of items) {
-        const imgType = item.types.find((t) => t.startsWith('image/'));
-        if (imgType) {
-          const blob = await item.getType(imgType);
-          const buffer = await blob.arrayBuffer();
-          const sourceNotePath = this.app.workspace.getActiveFile()?.path;
-          const timestamp = new Date()
-            .toISOString()
-            .replace(/[:.]/g, '-')
-            .slice(0, 19);
-          const { targetFile, loaded } = await this.storage.loadFromImageBuffer(
-            buffer,
-            imgType,
-            `CloverInk-Clip-${timestamp}`,
-            sourceNotePath
-          );
-          loaded.dispose();
-          if (sourceNotePath) {
-            await this.storage.insertEmbedInActiveNote(targetFile, sourceNotePath);
-          }
-          await this.openCloverEditor(targetFile, sourceNotePath);
-          return;
-        }
-      }
-      new Notice('No image found in clipboard.');
-    } catch (err) {
-      new Notice(
-        `Could not read clipboard image: ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
+    new ClipboardPasteModal({
+      app: this.app,
+      openInEditor,
+      onImageCaptured: async (data) => {
+        await this.saveAndInsertClipboardImage(data, targetEditor, sourceNotePath, openInEditor);
+      },
+    }).open();
   }
 
   private async runOcrOnVaultFile(file: TFile): Promise<void> {

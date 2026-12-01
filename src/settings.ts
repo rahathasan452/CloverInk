@@ -235,6 +235,14 @@ export class CloverInkSettingTab extends PluginSettingTab {
               key: 'showImageHoverButton',
             },
           },
+          {
+            name: 'Paste clipboard images on mobile and tablet',
+            desc: 'Intercept clipboard image pastes in Markdown notes on Android/iOS tablets and save them as note embeds.',
+            control: {
+              type: 'toggle',
+              key: 'enableMobileClipboardPaste',
+            },
+          },
         ],
       },
       {
@@ -671,6 +679,18 @@ export class CloverInkSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.showImageHoverButton)
           .onChange((value) => {
             this.plugin.settings.showImageHoverButton = value;
+            void this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName('Paste clipboard images on mobile and tablet')
+      .setDesc('Intercept clipboard image pastes in Markdown notes on Android/iOS tablets and save them as note embeds.')
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.enableMobileClipboardPaste)
+          .onChange((value) => {
+            this.plugin.settings.enableMobileClipboardPaste = value;
             void this.plugin.saveSettings();
           })
       );

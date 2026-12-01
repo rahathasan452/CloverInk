@@ -251,18 +251,25 @@ export class VaultStorageService {
     };
   }
 
+  async saveImageBuffer(
+    buffer: ArrayBuffer,
+    mimeType: string,
+    suggestedName: string,
+    sourceNotePath?: string
+  ): Promise<TFile> {
+    const rawExt = (mimeType.split('/')[1] || 'png').split('+')[0].toLowerCase();
+    const ext = rawExt === 'jpeg' ? 'jpg' : rawExt;
+    const path = await this.resolveNewFilePath(`${suggestedName}.${ext}`, sourceNotePath);
+    return await this.app.vault.createBinary(path, buffer);
+  }
+
   async loadFromImageBuffer(
     buffer: ArrayBuffer,
     mimeType: string,
     suggestedName: string,
     sourceNotePath?: string
   ): Promise<{ targetFile: TFile; loaded: LoadedCloverTarget }> {
-    const ext = mimeType.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
-    const path = await this.resolveNewFilePath(
-      `${suggestedName}.${ext}`,
-      sourceNotePath
-    );
-    const targetFile = await this.app.vault.createBinary(path, buffer);
+    const targetFile = await this.saveImageBuffer(buffer, mimeType, suggestedName, sourceNotePath);
     const loaded = await this.loadFromFile(targetFile);
     return { targetFile, loaded };
   }
