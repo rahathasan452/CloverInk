@@ -63,8 +63,7 @@ const strokePathCache = new WeakMap<
   { ptsLen: number; path: Path2D; shadePath?: Path2D; avgTilt: number }
 >();
 const graphitePatternCache = new Map<string, CanvasPattern>();
-let dotPatternLight: CanvasPattern | null = null;
-let dotPatternDark: CanvasPattern | null = null;
+const dotPatternCache = new Map<string, CanvasPattern>();
 
 function createSeededRand(seed: number): () => number {
   let s = seed >>> 0;
@@ -396,42 +395,68 @@ function drawPaperTemplate(
   width: number,
   height: number,
   template: PaperTemplate,
-  darkPreview: boolean
+  darkPreview: boolean,
+  viewportScale = 1
 ): void {
   if (template === 'blank') return;
 
   ctx.save();
-  const subtleColor = darkPreview ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.1)';
+  const safeScale = Math.max(0.2, Math.min(5, viewportScale));
+  const subtleColor = darkPreview ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.13)';
+  const dotColor = darkPreview ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.24)';
   const accentColor = darkPreview ? 'rgba(248,113,113,0.35)' : 'rgba(239,68,68,0.28)';
 
   if (template === 'dot-grid') {
     const step = 32;
-    let pattern = darkPreview ? dotPatternDark : dotPatternLight;
+    const qScale = Math.max(0.25, Math.min(4, Math.round(safeScale * 4) / 4));
+    const key = `${darkPreview ? 'd' : 'l'}:${qScale}`;
+    let pattern = dotPatternCache.get(key) || null;
+
     if (!pattern) {
+      // Oversampled tile rendered with screen-consistent circular dots so zoom never blurs or hides them
+      const oversample = qScale < 0.75 ? 2 : qScale > 1.5 ? 4 : 3;
+      const tilePx = step * oversample;
       const tile = createEl('canvas');
-      tile.width = step;
-      tile.height = step;
+      tile.width = tilePx;
+      tile.height = tilePx;
       const tileCtx = tile.getContext('2d');
       if (tileCtx) {
-        tileCtx.fillStyle = subtleColor;
-        tileCtx.fillRect(step - 1.5, step - 1.5, 1.5, 1.5);
+        const dotScreenR = 1.2;
+        const dotDocR = Math.max(0.35, Math.min(3.5, dotScreenR / qScale));
+        const dotTileR = dotDocR * oversample;
+        const center = tilePx / 2;
+        tileCtx.fillStyle = dotColor;
+        tileCtx.beginPath();
+        tileCtx.arc(center, center, dotTileR, 0, Math.PI * 2);
+        tileCtx.fill();
+
         pattern = ctx.createPattern(tile, 'repeat');
-        if (pattern) {
-          if (darkPreview) dotPatternDark = pattern;
-          else dotPatternLight = pattern;
+        if (pattern && typeof pattern.setTransform === 'function' && typeof DOMMatrix === 'function') {
+          pattern.setTransform(new DOMMatrix().scale(1 / oversample));
+          if (dotPatternCache.size > 36) {
+            dotPatternCache.clear();
+          }
+          dotPatternCache.set(key, pattern);
+        } else {
+          pattern = null;
         }
       }
     }
+
     if (pattern) {
       ctx.fillStyle = pattern;
       ctx.fillRect(0, 0, width, height);
     } else {
-      ctx.fillStyle = subtleColor;
-      for (let gx = step; gx < width; gx += step) {
-        for (let gy = step; gy < height; gy += step) {
-          ctx.fillRect(gx, gy, 1.5, 1.5);
+      const dotR = Math.max(0.45, Math.min(3.2, 1.2 / safeScale));
+      ctx.fillStyle = dotColor;
+      ctx.beginPath();
+      for (let gx = step / 2; gx < width; gx += step) {
+        for (let gy = step / 2; gy < height; gy += step) {
+          ctx.moveTo(gx + dotR, gy);
+          ctx.arc(gx, gy, dotR, 0, Math.PI * 2);
         }
       }
+      ctx.fill();
     }
   } else if (template === 'grid') {
     ctx.strokeStyle = subtleColor;
@@ -572,7 +597,14 @@ export function renderDocumentToCanvas(
 
   // Paper template guide (when shown in editor or baked into exported note)
   if (doc.kind === 'note' && (options.showPaperGrid || doc.exportTemplate)) {
-    drawPaperTemplate(ctx, width, height, doc.paperTemplate || 'dot-grid', darkPreview);
+    drawPaperTemplate(
+      ctx,
+      width,
+      height,
+      doc.paperTemplate || 'dot-grid',
+      darkPreview,
+      options.viewportScale || 1
+    );
   }
 
   // Base image at margin offset (with optional rotation/flip)

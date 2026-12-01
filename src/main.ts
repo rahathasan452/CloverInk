@@ -149,6 +149,15 @@ export default class CloverInkPlugin extends Plugin {
                 void this.openCloverEditor(file, this.app.workspace.getActiveFile()?.path);
               });
           });
+        } else if (file instanceof TFile && file.extension.toLowerCase() === 'md') {
+          menu.addItem((item) => {
+            item
+              .setTitle('CloverInk: Insert inline handwritten note')
+              .setIcon('pen-tool')
+              .onClick(() => {
+                void this.insertInlineHandwrittenCanvas(file);
+              });
+          });
         }
       })
     );
@@ -183,6 +192,15 @@ export default class CloverInkPlugin extends Plugin {
             });
           }
         }
+
+        menu.addItem((item) => {
+          item
+            .setTitle('CloverInk: Insert inline handwritten note')
+            .setIcon('pen-tool')
+            .onClick(() => {
+              void this.insertInlineHandwrittenCanvas(info.file ?? undefined, editor);
+            });
+        });
 
         menu.addItem((item) => {
           item
@@ -279,8 +297,11 @@ export default class CloverInkPlugin extends Plugin {
     await this.openCloverEditor(null, activeNotePath, overrideMode);
   }
 
-  async insertInlineHandwrittenCanvas(): Promise<void> {
-    const activeFile = this.app.workspace.getActiveFile();
+  async insertInlineHandwrittenCanvas(
+    targetMdFile?: TFile,
+    explicitEditor?: Editor
+  ): Promise<void> {
+    const activeFile = targetMdFile || this.app.workspace.getActiveFile();
     if (!activeFile) {
       new Notice('Open a Markdown note first to insert an inline handwritten canvas.');
       return;
@@ -294,7 +315,12 @@ export default class CloverInkPlugin extends Plugin {
       this.settings.defaultExportTemplate
     );
     const saved = await this.storage.saveHandwrittenNote(doc, null, activeFile.path);
-    await this.storage.insertEmbedInActiveNote(saved, activeFile.path);
+    if (explicitEditor) {
+      const embed = `!${this.app.fileManager.generateMarkdownLink(saved, activeFile.path)}`;
+      explicitEditor.replaceSelection(`${embed}\n`);
+    } else {
+      await this.storage.insertEmbedInActiveNote(saved, activeFile.path);
+    }
     // Give Live Preview / Reading View a brief moment to render the new image embed
     window.setTimeout(() => {
       void this.overlayManager.activateInlineEditorForFile(saved.path);
