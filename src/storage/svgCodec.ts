@@ -106,14 +106,16 @@ function renderShapeSvg(el: ShapeElement): string {
   const y = Math.min(el.y1, el.y2);
   const w = Math.abs(el.x2 - el.x1);
   const h = Math.abs(el.y2 - el.y1);
-
-  if (el.shape === 'rect') {
-    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" stroke="${stroke}" stroke-width="${sw}" fill="${fill}" rx="2"/>`;
-  }
-
   const cx = x + w / 2;
   const cy = y + h / 2;
-  return `<ellipse cx="${cx}" cy="${cy}" rx="${w / 2}" ry="${h / 2}" stroke="${stroke}" stroke-width="${sw}" fill="${fill}"/>`;
+  const deg = el.rotation ? (el.rotation * 180) / Math.PI : 0;
+  const rotAttr = deg ? ` transform="rotate(${deg.toFixed(2)} ${cx.toFixed(1)} ${cy.toFixed(1)})"` : '';
+
+  if (el.shape === 'rect') {
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" stroke="${stroke}" stroke-width="${sw}" fill="${fill}" rx="2"${rotAttr}/>`;
+  }
+
+  return `<ellipse cx="${cx}" cy="${cy}" rx="${w / 2}" ry="${h / 2}" stroke="${stroke}" stroke-width="${sw}" fill="${fill}"${rotAttr}/>`;
 }
 
 function renderBadgeSvg(el: BadgeElement): string {

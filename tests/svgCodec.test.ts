@@ -188,4 +188,23 @@ describe('svgCodec', () => {
     expect(svg).toContain('@font-face');
     expect(svg).not.toContain('Comic Sans');
   });
+
+  it('exports rotated rect and ellipse shapes with SVG rotate transform', () => {
+    const doc = createEmptyDocument('note', 800, 600, true);
+    doc.elements.push({
+      id: 'rot-rect-1',
+      type: 'shape',
+      shape: 'rect',
+      color: '#3b82f6',
+      strokeWidth: 3,
+      x1: 100,
+      y1: 100,
+      x2: 200,
+      y2: 160,
+      rotation: Math.PI / 6,
+    });
+
+    const svg = serializeDocumentToSvg(doc);
+    expect(svg).toContain('transform="rotate(30.00 150.0 130.0)"');
+  });
 });

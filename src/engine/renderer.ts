@@ -13,11 +13,10 @@ import {
 import {
   getEffectiveStrokeOptions,
   getSelectionBounds,
+  getSelectionFrameGeometry,
   getSvgPathFromStroke,
   getTextBoxGeometry,
-  getTextRotateHandlePos,
   resolveCanvasFontFamily,
-  rotatePoint,
 } from './geometry';
 
 export interface RenderOverlayOptions {
@@ -241,28 +240,35 @@ function drawShape(
       el.y2 - headLen * Math.sin(angle + Math.PI / 6)
     );
     ctx.stroke();
-  } else if (el.shape === 'rect') {
+  } else {
     const x = Math.min(el.x1, el.x2);
     const y = Math.min(el.y1, el.y2);
     const w = Math.abs(el.x2 - el.x1);
     const h = Math.abs(el.y2 - el.y1);
-    if (el.fillColor) {
-      ctx.fillStyle = el.fillColor;
-      ctx.fillRect(x, y, w, h);
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    if (el.rotation) {
+      ctx.translate(cx, cy);
+      ctx.rotate(el.rotation);
+      ctx.translate(-cx, -cy);
     }
-    ctx.strokeRect(x, y, w, h);
-  } else {
-    const cx = (el.x1 + el.x2) / 2;
-    const cy = (el.y1 + el.y2) / 2;
-    const rx = Math.abs(el.x2 - el.x1) / 2;
-    const ry = Math.abs(el.y2 - el.y1) / 2;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), 0, 0, Math.PI * 2);
-    if (el.fillColor) {
-      ctx.fillStyle = el.fillColor;
-      ctx.fill();
+    if (el.shape === 'rect') {
+      if (el.fillColor) {
+        ctx.fillStyle = el.fillColor;
+        ctx.fillRect(x, y, w, h);
+      }
+      ctx.strokeRect(x, y, w, h);
+    } else {
+      const rx = w / 2;
+      const ry = h / 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, Math.max(0.5, rx), Math.max(0.5, ry), 0, 0, Math.PI * 2);
+      if (el.fillColor) {
+        ctx.fillStyle = el.fillColor;
+        ctx.fill();
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
   }
 
   ctx.restore();
@@ -664,90 +670,46 @@ export function renderDocumentToCanvas(
         ctx.fill();
         ctx.stroke();
       }
-    } else if (selectedEls.length === 1 && selectedEls[0].type === 'text') {
-      const t = selectedEls[0];
-      const geom = getTextBoxGeometry(t);
-      const pad = 6 * invScale;
-      const stemLen = 24 * invScale;
-      const handleSize = 10 * invScale;
-      const bx = geom.minX - pad;
-      const by = geom.minY - pad;
-      const bw = geom.width + pad * 2;
-      const bh = geom.height + pad * 2;
-
-      const corners: [number, number][] = [
-        rotatePoint(bx, by, geom.cx, geom.cy, geom.rotation),
-        rotatePoint(bx + bw, by, geom.cx, geom.cy, geom.rotation),
-        rotatePoint(bx + bw, by + bh, geom.cx, geom.cy, geom.rotation),
-        rotatePoint(bx, by + bh, geom.cx, geom.cy, geom.rotation),
-      ];
-      const topMid = rotatePoint(geom.cx, by, geom.cx, geom.cy, geom.rotation);
-      const rotPos = getTextRotateHandlePos(geom, pad, stemLen);
-
-      // Dashed rotated selection frame
-      ctx.strokeStyle = '#6366f1';
-      ctx.lineWidth = 1.5 * invScale;
-      ctx.setLineDash([5 * invScale, 4 * invScale]);
-      ctx.beginPath();
-      ctx.moveTo(corners[0][0], corners[0][1]);
-      for (let i = 1; i < corners.length; i++) {
-        ctx.lineTo(corners[i][0], corners[i][1]);
-      }
-      ctx.closePath();
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Rotation stem + circular knob
-      ctx.beginPath();
-      ctx.moveTo(topMid[0], topMid[1]);
-      ctx.lineTo(rotPos[0], rotPos[1]);
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#6366f1';
-      ctx.lineWidth = 2 * invScale;
-      ctx.beginPath();
-      ctx.arc(rotPos[0], rotPos[1], 6.5 * invScale, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // 4 rotated corner resize handles
-      for (const [cx, cy] of corners) {
-        ctx.save();
-        ctx.translate(cx, cy);
-        if (geom.rotation) ctx.rotate(geom.rotation);
-        ctx.fillRect(-handleSize / 2, -handleSize / 2, handleSize, handleSize);
-        ctx.strokeRect(-handleSize / 2, -handleSize / 2, handleSize, handleSize);
-        ctx.restore();
-      }
     } else {
-      const bounds = getSelectionBounds(selectedEls);
-      if (bounds) {
-        const pad = 6 * invScale;
-        const bx = bounds.minX - pad;
-        const by = bounds.minY - pad;
-        const bw = bounds.maxX - bounds.minX + pad * 2;
-        const bh = bounds.maxY - bounds.minY + pad * 2;
+      const frame = getSelectionFrameGeometry(selectedEls, invScale);
+      if (frame) {
+        const handleSize = 10 * invScale;
 
+        // Dashed selection frame (supports rotated and unrotated drawings)
         ctx.strokeStyle = '#6366f1';
         ctx.lineWidth = 1.5 * invScale;
         ctx.setLineDash([5 * invScale, 4 * invScale]);
-        ctx.strokeRect(bx, by, bw, bh);
+        ctx.beginPath();
+        ctx.moveTo(frame.corners[0][0], frame.corners[0][1]);
+        for (let i = 1; i < frame.corners.length; i++) {
+          ctx.lineTo(frame.corners[i][0], frame.corners[i][1]);
+        }
+        ctx.closePath();
+        ctx.stroke();
         ctx.setLineDash([]);
 
-        const handleSize = 10 * invScale;
-        const corners: [number, number][] = [
-          [bx, by],
-          [bx + bw, by],
-          [bx + bw, by + bh],
-          [bx, by + bh],
-        ];
+        // Rotation stem + circular knob above selection
+        ctx.beginPath();
+        ctx.moveTo(frame.topMid[0], frame.topMid[1]);
+        ctx.lineTo(frame.rotateHandle[0], frame.rotateHandle[1]);
+        ctx.stroke();
+
         ctx.fillStyle = '#ffffff';
         ctx.strokeStyle = '#6366f1';
         ctx.lineWidth = 2 * invScale;
-        for (const [cx, cy] of corners) {
-          ctx.fillRect(cx - handleSize / 2, cy - handleSize / 2, handleSize, handleSize);
-          ctx.strokeRect(cx - handleSize / 2, cy - handleSize / 2, handleSize, handleSize);
+        ctx.beginPath();
+        ctx.arc(frame.rotateHandle[0], frame.rotateHandle[1], 6.5 * invScale, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // 4 corner resize handles
+        for (const [hx, hy] of frame.corners) {
+          ctx.save();
+          ctx.translate(hx, hy);
+          if (frame.rotation) ctx.rotate(frame.rotation);
+          ctx.fillRect(-handleSize / 2, -handleSize / 2, handleSize, handleSize);
+          ctx.strokeRect(-handleSize / 2, -handleSize / 2, handleSize, handleSize);
+          ctx.restore();
         }
       }
     }

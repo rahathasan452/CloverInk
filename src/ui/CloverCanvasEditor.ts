@@ -6,11 +6,12 @@ import {
   getElementBounds,
   getElementBoundsCached,
   getSelectionBounds,
+  getSelectionFrameGeometry,
   getTextBoxGeometry,
-  getTextRotateHandlePos,
   hitTestElement,
   recolorElement,
   resolveCanvasFontFamily,
+  rotateElement,
   rotatePoint,
   scaleElement,
   selectElementsInLasso,
@@ -1204,15 +1205,30 @@ export class CloverCanvasEditor {
         }
       });
 
-      if (singleText.rotation && Math.abs(singleText.rotation) > 0.01) {
+      const existing = this.doc.elements.find((el) => el.id === this.selectedIds.values().next().value);
+      if (existing && (existing.type === 'text' || existing.type === 'shape') && existing.rotation && Math.abs(existing.rotation) > 0.01) {
         const resetRotBtn = bar.createEl('button', { text: '0°', cls: 'cloverink-mini-btn' });
         resetRotBtn.addEventListener('click', () => {
-          const current = this.getSingleSelectedText();
-          if (!current) return;
           this.commitDocumentChange({
             ...this.doc,
             elements: this.doc.elements.map((el) =>
-              el.id === current.id && el.type === 'text' ? { ...el, rotation: 0 } : el
+              el.id === existing.id && (el.type === 'text' || el.type === 'shape')
+                ? { ...el, rotation: 0 }
+                : el
+            ),
+          });
+          this.updateSelectionBar();
+        });
+      }
+    } else if (this.selectedIds.size === 1) {
+      const only = this.doc.elements.find((el) => this.selectedIds.has(el.id));
+      if (only && only.type === 'shape' && only.rotation && Math.abs(only.rotation) > 0.01) {
+        const resetRotBtn = bar.createEl('button', { text: '0°', cls: 'cloverink-mini-btn' });
+        resetRotBtn.addEventListener('click', () => {
+          this.commitDocumentChange({
+            ...this.doc,
+            elements: this.doc.elements.map((el) =>
+              el.id === only.id && el.type === 'shape' ? { ...el, rotation: 0 } : el
             ),
           });
           this.updateSelectionBar();
@@ -2374,58 +2390,68 @@ export class CloverCanvasEditor {
     return Math.min(1, Math.hypot(tx, ty) / 65);
   }
 
-  private tryStartSingleTextHandleInteraction(pt: { x: number; y: number }): boolean {
-    const singleText = this.getSingleSelectedText();
-    if (!singleText) return false;
+  private tryStartSelectionHandleInteraction(
+    pt: { x: number; y: number },
+    onlySingleText = false
+  ): boolean {
+    if (this.selectedIds.size === 0) return false;
+    const selectedEls = this.doc.elements.filter((el) => this.selectedIds.has(el.id));
+    if (selectedEls.length === 0) return false;
 
-    const geom = getTextBoxGeometry(singleText);
-    const pad = 6 / this.scale;
-    const stemLen = 24 / this.scale;
-    const bx = geom.minX - pad;
-    const by = geom.minY - pad;
-    const bw = geom.width + pad * 2;
-    const bh = geom.height + pad * 2;
+    const invScale = 1 / Math.max(0.2, this.scale);
+    const frame = getSelectionFrameGeometry(selectedEls, invScale);
+    if (!frame) return false;
+    if (onlySingleText && !frame.singleText) return false;
 
-    // 1. Top circular rotation knob
-    const [rx, ry] = getTextRotateHandlePos(geom, pad, stemLen);
+    // 1. Top circular rotation knob (works for ALL selected objects & drawings)
+    const [rx, ry] = frame.rotateHandle;
     if (Math.hypot(pt.x - rx, pt.y - ry) <= 18 / this.scale) {
       this.dragSelectionMode = 'rotate';
-      this.rotateOriginCenter = { x: geom.cx, y: geom.cy };
-      this.rotateStartAngle = Math.atan2(pt.y - geom.cy, pt.x - geom.cx);
-      this.rotateInitialRad = geom.rotation;
+      this.rotateOriginCenter = { x: frame.cx, y: frame.cy };
+      this.rotateStartAngle = Math.atan2(pt.y - frame.cy, pt.x - frame.cx);
+      this.rotateInitialRad = frame.rotation;
       this.dragStartDoc = pt;
       this.preTransformDoc = this.history.getCurrent();
       return true;
     }
 
-    // 2. 4 rotated corner resize handles
-    const corners: [number, number][] = [
-      rotatePoint(bx, by, geom.cx, geom.cy, geom.rotation),
-      rotatePoint(bx + bw, by, geom.cx, geom.cy, geom.rotation),
-      rotatePoint(bx + bw, by + bh, geom.cx, geom.cy, geom.rotation),
-      rotatePoint(bx, by + bh, geom.cx, geom.cy, geom.rotation),
-    ];
-    const cornerIdx = corners.findIndex(
+    // 2. 4 corner resize handles
+    const cornerIdx = frame.corners.findIndex(
       ([cx, cy]) => Math.hypot(pt.x - cx, pt.y - cy) <= 16 / this.scale
     );
     if (cornerIdx !== -1) {
       this.dragSelectionMode = 'scale';
       this.scaleCornerIndex = cornerIdx;
-      this.scaleTextOrigin = {
-        cx: geom.cx,
-        cy: geom.cy,
-        startDist: Math.max(12, Math.hypot(pt.x - geom.cx, pt.y - geom.cy)),
-        fontSize: singleText.fontSize,
-        x: singleText.x,
-        y: singleText.y,
-      };
       this.dragStartDoc = pt;
       this.preTransformDoc = this.history.getCurrent();
+
+      if (frame.singleText) {
+        this.scaleTextOrigin = {
+          cx: frame.cx,
+          cy: frame.cy,
+          startDist: Math.max(12, Math.hypot(pt.x - frame.cx, pt.y - frame.cy)),
+          fontSize: frame.singleText.fontSize,
+          x: frame.singleText.x,
+          y: frame.singleText.y,
+        };
+        this.scaleOriginBounds = null;
+      } else {
+        this.scaleTextOrigin = null;
+        this.scaleOriginBounds = getSelectionBounds(selectedEls);
+      }
       return true;
     }
 
-    // 3. Inside rotated text box -> move
-    if (hitTestElement(singleText, pt.x, pt.y, 8 / this.scale)) {
+    // 3. Inside selection box -> move
+    const [lx, ly] = frame.rotation
+      ? rotatePoint(pt.x, pt.y, frame.cx, frame.cy, -frame.rotation)
+      : [pt.x, pt.y];
+    const insideFrame =
+      lx >= frame.minX &&
+      lx <= frame.minX + frame.width &&
+      ly >= frame.minY &&
+      ly <= frame.minY + frame.height;
+    if (insideFrame || selectedEls.some((el) => hitTestElement(el, pt.x, pt.y, 8 / this.scale))) {
       this.dragSelectionMode = 'move';
       this.dragStartDoc = pt;
       this.preTransformDoc = this.history.getCurrent();
@@ -2570,10 +2596,6 @@ export class CloverCanvasEditor {
 
     if (this.activeTool === 'lasso') {
       if (this.selectedIds.size > 0) {
-        if (this.tryStartSingleTextHandleInteraction(pt)) {
-          return;
-        }
-
         const selectedEls = this.doc.elements.filter((el) => this.selectedIds.has(el.id));
 
         // Direct endpoint handle dragging for single line/arrow
@@ -2600,37 +2622,8 @@ export class CloverCanvasEditor {
           }
         }
 
-        const bounds = getSelectionBounds(selectedEls);
-        if (bounds) {
-          const pad = 6 / this.scale;
-          const bx = bounds.minX - pad;
-          const by = bounds.minY - pad;
-          const bw = bounds.maxX - bounds.minX + pad * 2;
-          const bh = bounds.maxY - bounds.minY + pad * 2;
-          const corners: [number, number][] = [
-            [bx, by],
-            [bx + bw, by],
-            [bx + bw, by + bh],
-            [bx, by + bh],
-          ];
-          const hitRadius = 14 / this.scale;
-          const cornerIdx = corners.findIndex(
-            ([cx, cy]) => Math.hypot(pt.x - cx, pt.y - cy) <= hitRadius
-          );
-          if (cornerIdx !== -1) {
-            this.dragSelectionMode = 'scale';
-            this.scaleCornerIndex = cornerIdx;
-            this.scaleOriginBounds = bounds;
-            this.dragStartDoc = pt;
-            this.preTransformDoc = this.history.getCurrent();
-            return;
-          }
-          if (pt.x >= bx && pt.x <= bx + bw && pt.y >= by && pt.y <= by + bh) {
-            this.dragSelectionMode = 'move';
-            this.dragStartDoc = pt;
-            this.preTransformDoc = this.history.getCurrent();
-            return;
-          }
+        if (this.tryStartSelectionHandleInteraction(pt)) {
+          return;
         }
       }
 
@@ -2693,7 +2686,7 @@ export class CloverCanvasEditor {
 
     if (this.activeTool === 'text') {
       // Allow moving, resizing, and rotating a selected text element directly while in Text mode
-      if (this.tryStartSingleTextHandleInteraction(pt)) {
+      if (this.tryStartSelectionHandleInteraction(pt, true)) {
         return;
       }
 
@@ -2867,28 +2860,28 @@ export class CloverCanvasEditor {
       if (this.dragSelectionMode === 'rotate' && this.rotateOriginCenter && this.preTransformDoc) {
         const { x: cx, y: cy } = this.rotateOriginCenter;
         const curAngle = Math.atan2(pt.y - cy, pt.x - cx);
-        let nextRad = this.rotateInitialRad + (curAngle - this.rotateStartAngle);
-        // Normalize to [-PI, PI]
-        while (nextRad > Math.PI) nextRad -= Math.PI * 2;
-        while (nextRad < -Math.PI) nextRad += Math.PI * 2;
+        let nextTotalRad = this.rotateInitialRad + (curAngle - this.rotateStartAngle);
+        while (nextTotalRad > Math.PI) nextTotalRad -= Math.PI * 2;
+        while (nextTotalRad < -Math.PI) nextTotalRad += Math.PI * 2;
 
-        let deg = (nextRad * 180) / Math.PI;
+        let deg = (nextTotalRad * 180) / Math.PI;
         if (e.shiftKey) {
           deg = Math.round(deg / 15) * 15;
-          nextRad = (deg * Math.PI) / 180;
+          nextTotalRad = (deg * Math.PI) / 180;
         } else {
           // Gentle magnetic snap near 0°, ±45°, ±90°, ±135°, ±180°
           const nearest45 = Math.round(deg / 45) * 45;
           if (Math.abs(deg - nearest45) <= 3.5) {
             deg = nearest45;
-            nextRad = (deg * Math.PI) / 180;
+            nextTotalRad = (deg * Math.PI) / 180;
           }
         }
 
+        const deltaRad = nextTotalRad - this.rotateInitialRad;
         this.doc = {
           ...this.preTransformDoc,
           elements: this.preTransformDoc.elements.map((el) =>
-            this.selectedIds.has(el.id) && el.type === 'text' ? { ...el, rotation: nextRad } : el
+            this.selectedIds.has(el.id) ? rotateElement(el, cx, cy, deltaRad) : el
           ),
         };
         this.showSnapHint(`${Math.round(deg)}°`);
@@ -2971,6 +2964,7 @@ export class CloverCanvasEditor {
             : null;
         if (
           singleSelected &&
+          !(singleSelected.type === 'shape' && singleSelected.rotation) &&
           (singleSelected.type === 'redact' ||
             (singleSelected.type === 'shape' &&
               (singleSelected.shape === 'rect' || singleSelected.shape === 'ellipse')))

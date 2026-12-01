@@ -130,6 +130,98 @@ export function getTextRotateHandlePos(
   return rotatePoint(geom.cx, geom.minY - pad - stemLen, geom.cx, geom.cy, geom.rotation);
 }
 
+export interface SelectionFrameGeometry {
+  minX: number;
+  minY: number;
+  width: number;
+  height: number;
+  cx: number;
+  cy: number;
+  rotation: number;
+  corners: [number, number][];
+  topMid: [number, number];
+  rotateHandle: [number, number];
+  singleText: TextElement | null;
+}
+
+export function getSelectionFrameGeometry(
+  selectedEls: CloverElement[],
+  invScale = 1
+): SelectionFrameGeometry | null {
+  if (selectedEls.length === 0) return null;
+
+  let minX: number;
+  let minY: number;
+  let width: number;
+  let height: number;
+  let cx: number;
+  let cy: number;
+  let rotation = 0;
+  let singleText: TextElement | null = null;
+
+  const only = selectedEls.length === 1 ? selectedEls[0] : null;
+  if (only && only.type === 'text') {
+    const geom = getTextBoxGeometry(only);
+    minX = geom.minX;
+    minY = geom.minY;
+    width = geom.width;
+    height = geom.height;
+    cx = geom.cx;
+    cy = geom.cy;
+    rotation = geom.rotation;
+    singleText = only;
+  } else if (
+    only &&
+    only.type === 'shape' &&
+    (only.shape === 'rect' || only.shape === 'ellipse') &&
+    only.rotation
+  ) {
+    const pad = only.strokeWidth / 2 + 2;
+    minX = Math.min(only.x1, only.x2) - pad;
+    minY = Math.min(only.y1, only.y2) - pad;
+    width = Math.abs(only.x2 - only.x1) + pad * 2;
+    height = Math.abs(only.y2 - only.y1) + pad * 2;
+    cx = (only.x1 + only.x2) / 2;
+    cy = (only.y1 + only.y2) / 2;
+    rotation = only.rotation;
+  } else {
+    const bounds = getSelectionBounds(selectedEls);
+    if (!bounds) return null;
+    minX = bounds.minX;
+    minY = bounds.minY;
+    width = bounds.maxX - bounds.minX;
+    height = bounds.maxY - bounds.minY;
+    cx = (bounds.minX + bounds.maxX) / 2;
+    cy = (bounds.minY + bounds.maxY) / 2;
+  }
+
+  const pad = 6 * invScale;
+  const stemLen = 24 * invScale;
+  const bx = minX - pad;
+  const by = minY - pad;
+  const bw = width + pad * 2;
+  const bh = height + pad * 2;
+
+  return {
+    minX: bx,
+    minY: by,
+    width: bw,
+    height: bh,
+    cx,
+    cy,
+    rotation,
+    corners: [
+      rotatePoint(bx, by, cx, cy, rotation),
+      rotatePoint(bx + bw, by, cx, cy, rotation),
+      rotatePoint(bx + bw, by + bh, cx, cy, rotation),
+      rotatePoint(bx, by + bh, cx, cy, rotation),
+    ],
+    topMid: rotatePoint(cx, by, cx, cy, rotation),
+    rotateHandle: rotatePoint(cx, by - stemLen, cx, cy, rotation),
+    singleText,
+  };
+}
+
 export function getStrokeOptionsForPen(
   penType: PenType,
   size: number,
@@ -498,11 +590,26 @@ export function getElementBounds(el: CloverElement): Bounds {
     }
     case 'shape': {
       const pad = el.strokeWidth / 2 + (el.shape === 'arrow' ? 12 : 2);
+      const sx1 = Math.min(el.x1, el.x2) - pad;
+      const sy1 = Math.min(el.y1, el.y2) - pad;
+      const sx2 = Math.max(el.x1, el.x2) + pad;
+      const sy2 = Math.max(el.y1, el.y2) + pad;
+      if (!el.rotation || el.shape === 'line' || el.shape === 'arrow') {
+        return { minX: sx1, minY: sy1, maxX: sx2, maxY: sy2 };
+      }
+      const cx = (el.x1 + el.x2) / 2;
+      const cy = (el.y1 + el.y2) / 2;
+      const rotCorners = [
+        rotatePoint(sx1, sy1, cx, cy, el.rotation),
+        rotatePoint(sx2, sy1, cx, cy, el.rotation),
+        rotatePoint(sx2, sy2, cx, cy, el.rotation),
+        rotatePoint(sx1, sy2, cx, cy, el.rotation),
+      ];
       return {
-        minX: Math.min(el.x1, el.x2) - pad,
-        minY: Math.min(el.y1, el.y2) - pad,
-        maxX: Math.max(el.x1, el.x2) + pad,
-        maxY: Math.max(el.y1, el.y2) + pad,
+        minX: Math.min(...rotCorners.map((c) => c[0])),
+        minY: Math.min(...rotCorners.map((c) => c[1])),
+        maxX: Math.max(...rotCorners.map((c) => c[0])),
+        maxY: Math.max(...rotCorners.map((c) => c[1])),
       };
     }
     case 'badge':
@@ -600,25 +707,26 @@ export function hitTestElement(el: CloverElement, x: number, y: number, radius =
       const maxX = Math.max(el.x1, el.x2);
       const minY = Math.min(el.y1, el.y2);
       const maxY = Math.max(el.y1, el.y2);
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      const [lx, ly] = el.rotation ? rotatePoint(x, y, cx, cy, -el.rotation) : [x, y];
       if (el.shape === 'rect') {
-        const nearOuter = x >= minX - r && x <= maxX + r && y >= minY - r && y <= maxY + r;
+        const nearOuter = lx >= minX - r && lx <= maxX + r && ly >= minY - r && ly <= maxY + r;
         if (!nearOuter) return false;
         if (el.fillColor) return true;
-        const strictlyInside = x > minX + r && x < maxX - r && y > minY + r && y < maxY - r;
+        const strictlyInside = lx > minX + r && lx < maxX - r && ly > minY + r && ly < maxY - r;
         return !strictlyInside;
       }
       // ellipse
-      const cx = (minX + maxX) / 2;
-      const cy = (minY + maxY) / 2;
       const rx = Math.max(1, (maxX - minX) / 2);
       const ry = Math.max(1, (maxY - minY) / 2);
-      const norm = ((x - cx) / (rx + r)) ** 2 + ((y - cy) / (ry + r)) ** 2;
+      const norm = ((lx - cx) / (rx + r)) ** 2 + ((ly - cy) / (ry + r)) ** 2;
       if (norm > 1) return false;
       if (el.fillColor) return true;
       const innerRx = Math.max(0, rx - r);
       const innerRy = Math.max(0, ry - r);
       if (innerRx <= 0 || innerRy <= 0) return true;
-      const innerNorm = ((x - cx) / innerRx) ** 2 + ((y - cy) / innerRy) ** 2;
+      const innerNorm = ((lx - cx) / innerRx) ** 2 + ((ly - cy) / innerRy) ** 2;
       return innerNorm >= 1;
     }
     case 'badge':
@@ -773,6 +881,72 @@ export function scaleElement(
         width: el.width * scaleX,
         height: el.height * scaleY,
       };
+  }
+}
+
+export function rotateElement(
+  el: CloverElement,
+  originX: number,
+  originY: number,
+  deltaRad: number
+): CloverElement {
+  if (!deltaRad) return el;
+
+  switch (el.type) {
+    case 'stroke':
+      return {
+        ...el,
+        points: el.points.map((pt) => {
+          const [rx, ry] = rotatePoint(pt[0], pt[1], originX, originY, deltaRad);
+          return pt.length >= 4
+            ? ([rx, ry, pt[2], pt[3]!] as PointTuple)
+            : ([rx, ry, pt[2]] as PointTuple);
+        }),
+      };
+    case 'shape': {
+      if (el.shape === 'line' || el.shape === 'arrow') {
+        const [nx1, ny1] = rotatePoint(el.x1, el.y1, originX, originY, deltaRad);
+        const [nx2, ny2] = rotatePoint(el.x2, el.y2, originX, originY, deltaRad);
+        return { ...el, x1: nx1, y1: ny1, x2: nx2, y2: ny2 };
+      }
+      const oldCx = (el.x1 + el.x2) / 2;
+      const oldCy = (el.y1 + el.y2) / 2;
+      const [newCx, newCy] = rotatePoint(oldCx, oldCy, originX, originY, deltaRad);
+      const dx = newCx - oldCx;
+      const dy = newCy - oldCy;
+      return {
+        ...el,
+        x1: el.x1 + dx,
+        y1: el.y1 + dy,
+        x2: el.x2 + dx,
+        y2: el.y2 + dy,
+        rotation: (el.rotation || 0) + deltaRad,
+      };
+    }
+    case 'badge': {
+      const [nx, ny] = rotatePoint(el.x, el.y, originX, originY, deltaRad);
+      return { ...el, x: nx, y: ny };
+    }
+    case 'text': {
+      const geom = getTextBoxGeometry(el);
+      const [newCx, newCy] = rotatePoint(geom.cx, geom.cy, originX, originY, deltaRad);
+      return {
+        ...el,
+        x: el.x + (newCx - geom.cx),
+        y: el.y + (newCy - geom.cy),
+        rotation: (el.rotation || 0) + deltaRad,
+      };
+    }
+    case 'redact': {
+      const oldCx = el.x + el.width / 2;
+      const oldCy = el.y + el.height / 2;
+      const [newCx, newCy] = rotatePoint(oldCx, oldCy, originX, originY, deltaRad);
+      return {
+        ...el,
+        x: el.x + (newCx - oldCx),
+        y: el.y + (newCy - oldCy),
+      };
+    }
   }
 }
 

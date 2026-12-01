@@ -25,7 +25,7 @@
 
 ### Erasable & Direct Object Editing
 - **Dual Eraser & Scribble-to-Erase:** **Partial (split)** vector eraser cuts through strokes while leaving remaining segments editable, plus a **Whole stroke** eraser, smooth live eraser radius preview ring, and quick back-and-forth scribble erasing.
-- **Direct Editing & Lasso:** Tap any object to select and move it, drag line/arrow endpoints directly, resize boxes/redactions from any corner, double-tap text labels to edit them in place, or circle multiple strokes with the Lasso tool to move, scale, recolor, or duplicate.
+- **Direct Editing & Lasso:** Tap any object to select and move it, drag line/arrow endpoints directly, resize or **rotate** any selected drawing, stroke, shape, or text from its selection box handles (corners to resize, top handle to rotate), double-tap text labels to edit them in place, or circle multiple strokes with the Lasso tool to move, resize, rotate, recolor, or duplicate.
 
 ### Rename-Safe & Uninstall-Safe Inline Drawing
 - Draw directly inside your Markdown note over any embedded `![[...svg]]` or image using the **Draw** button or **Insert inline handwritten canvas** command. Click **Done** to save changes or **×** (Cancel) to close without saving.

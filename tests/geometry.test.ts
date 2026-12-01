@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   eraseStrokePartially,
   getElementBounds,
+  getSelectionFrameGeometry,
   getTextBoxGeometry,
   hitTestElement,
   recolorElement,
+  rotateElement,
   scaleElement,
   selectElementsInLasso,
   simplifyPoints,
@@ -219,5 +221,53 @@ describe('geometry & history', () => {
       [10, 0, 0.8],
     ];
     expect(simplifyPoints(pts, DEFAULT_SETTINGS.simplificationTolerance)).toEqual(pts);
+  });
+
+  it('rotates strokes and shapes cleanly via rotateElement and provides selection rotation knob', () => {
+    const stroke: StrokeElement = {
+      id: 'st-rot',
+      type: 'stroke',
+      penType: 'ink',
+      color: '#111827',
+      size: 4,
+      opacity: 1,
+      simulatePressure: false,
+      points: [
+        [100, 100, 0.5],
+        [200, 100, 0.8],
+      ],
+    };
+    const frame = getSelectionFrameGeometry([stroke], 1);
+    expect(frame).not.toBeNull();
+    expect(frame!.rotateHandle[1]).toBeLessThan(frame!.topMid[1]);
+
+    // Rotate 90 degrees around midpoint (150, 100)
+    const rotatedStroke = rotateElement(stroke, 150, 100, Math.PI / 2) as StrokeElement;
+    expect(rotatedStroke.points[0][0]).toBeCloseTo(150, 4);
+    expect(rotatedStroke.points[0][1]).toBeCloseTo(50, 4);
+    expect(rotatedStroke.points[1][0]).toBeCloseTo(150, 4);
+    expect(rotatedStroke.points[1][1]).toBeCloseTo(150, 4);
+
+    // Rotated rect shape stores rotation and hit-tests inverse-rotated points
+    const rectShape = rotateElement(
+      {
+        id: 'rect-rot',
+        type: 'shape',
+        shape: 'rect',
+        color: '#ef4444',
+        strokeWidth: 4,
+        x1: 100,
+        y1: 180,
+        x2: 200,
+        y2: 220,
+      },
+      150,
+      200,
+      Math.PI / 2
+    );
+    expect(rectShape.type === 'shape' ? rectShape.rotation : 0).toBeCloseTo(Math.PI / 2, 5);
+    // Center edge point at top of rotated rect (150, 150) hits when rotated 90°, wouldn't when upright
+    expect(hitTestElement(rectShape, 150, 150, 4)).toBe(true);
+    expect(hitTestElement(rectShape, 100, 200, 2)).toBe(false);
   });
 });
