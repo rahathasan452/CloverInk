@@ -4,6 +4,8 @@ import {
   PenType,
   PointTuple,
   StrokeElement,
+  TextElement,
+  TextFontFamily,
   generateId,
 } from '../types';
 
@@ -12,6 +14,129 @@ export interface Bounds {
   minY: number;
   maxX: number;
   maxY: number;
+}
+
+export interface TextBoxGeometry {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+  textWidth: number;
+  padX: number;
+  padY: number;
+  cx: number;
+  cy: number;
+  rotation: number;
+  corners: [number, number][];
+}
+
+export function resolveCanvasFontFamily(family?: TextFontFamily): string {
+  switch (family) {
+    case 'serif':
+      return 'Georgia, "Times New Roman", serif';
+    case 'mono':
+      return 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    case 'handwriting':
+      return '"Comic Sans MS", "Segoe Print", "Bradley Hand", cursive, sans-serif';
+    case 'sans':
+    default:
+      return '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  }
+}
+
+export function rotatePoint(
+  px: number,
+  py: number,
+  cx: number,
+  cy: number,
+  rad: number
+): [number, number] {
+  if (!rad) return [px, py];
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = px - cx;
+  const dy = py - cy;
+  return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
+}
+
+let textMeasureCtx: CanvasRenderingContext2D | null | undefined;
+function getTextMeasureCtx(): CanvasRenderingContext2D | null {
+  if (textMeasureCtx !== undefined) return textMeasureCtx;
+  if (typeof window === 'undefined' || typeof createEl !== 'function') {
+    textMeasureCtx = null;
+    return null;
+  }
+  try {
+    const c = createEl('canvas');
+    textMeasureCtx = c.getContext('2d');
+  } catch {
+    textMeasureCtx = null;
+  }
+  return textMeasureCtx;
+}
+
+export function getTextBoxGeometry(el: TextElement): TextBoxGeometry {
+  const lines = el.text.split('\n');
+  const lineHeight = el.fontSize * 1.3;
+  const boldMult = el.fontWeight === 'bold' ? 1.07 : 1;
+  const boxStyle = el.boxStyle || (el.bgColor ? 'pill' : 'none');
+  const padX = boxStyle === 'sticky' || boxStyle === 'callout' ? 12 : boxStyle === 'pill' ? 8 : 4;
+  const padY = boxStyle === 'sticky' || boxStyle === 'callout' ? 10 : boxStyle === 'pill' ? 5 : 2;
+
+  let textWidth = 0;
+  const mctx = getTextMeasureCtx();
+  if (mctx) {
+    const fontWeight = el.fontWeight === 'bold' ? '700' : '400';
+    const fontStyle = el.fontStyle === 'italic' ? 'italic' : 'normal';
+    mctx.font = `${fontStyle} ${fontWeight} ${el.fontSize}px ${resolveCanvasFontFamily(el.fontFamily)}`;
+    textWidth = Math.max(16, ...lines.map((line) => mctx.measureText(line || ' ').width));
+  } else {
+    const maxChars = Math.max(1, ...lines.map((l) => l.length));
+    textWidth = Math.max(16, maxChars * el.fontSize * 0.62 * boldMult);
+  }
+
+  const width = textWidth + padX * 2;
+  const height = lines.length * lineHeight + padY * 2;
+  const minX = el.x - padX;
+  const minY = el.y - padY;
+  const maxX = minX + width;
+  const maxY = minY + height;
+  const cx = minX + width / 2;
+  const cy = minY + height / 2;
+  const rotation = el.rotation || 0;
+
+  const corners: [number, number][] = [
+    rotatePoint(minX, minY, cx, cy, rotation),
+    rotatePoint(maxX, minY, cx, cy, rotation),
+    rotatePoint(maxX, maxY, cx, cy, rotation),
+    rotatePoint(minX, maxY, cx, cy, rotation),
+  ];
+
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width,
+    height,
+    textWidth,
+    padX,
+    padY,
+    cx,
+    cy,
+    rotation,
+    corners,
+  };
+}
+
+export function getTextRotateHandlePos(
+  geom: TextBoxGeometry,
+  pad: number,
+  stemLen: number
+): [number, number] {
+  return rotatePoint(geom.cx, geom.minY - pad - stemLen, geom.cx, geom.cy, geom.rotation);
 }
 
 export function getStrokeOptionsForPen(
@@ -32,13 +157,13 @@ export function getStrokeOptionsForPen(
       };
     case 'pencil':
       return {
-        size,
-        thinning: 0.45,
-        smoothing: 0.35,
-        streamline: 0.3,
+        size: size * 1.12,
+        thinning: 0.55,
+        smoothing: 0.24,
+        streamline: 0.22,
         simulatePressure,
-        start: { cap: true, taper: 4 },
-        end: { cap: true, taper: 4 },
+        start: { cap: true, taper: 3 },
+        end: { cap: true, taper: 5 },
       };
     case 'highlighter':
       return {
@@ -371,20 +496,18 @@ export function getElementBounds(el: CloverElement): Bounds {
         maxY: el.y + el.radius,
       };
     case 'text': {
-      const lines = el.text.split('\n');
-      const maxChars = Math.max(1, ...lines.map((l) => l.length));
-      const boldMult = el.fontWeight === 'bold' ? 1.07 : 1;
-      const boxStyle = el.boxStyle || (el.bgColor ? 'pill' : 'none');
-      const padX = boxStyle === 'sticky' || boxStyle === 'callout' ? 12 : 8;
-      const padY = boxStyle === 'sticky' || boxStyle === 'callout' ? 10 : 5;
-      const estW = maxChars * el.fontSize * 0.62 * boldMult + padX * 2;
-      const estH = lines.length * el.fontSize * 1.3 + padY * 2;
-      return {
-        minX: el.x - padX,
-        minY: el.y - padY,
-        maxX: el.x - padX + estW,
-        maxY: el.y - padY + estH,
-      };
+      const g = getTextBoxGeometry(el);
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const [cx, cy] of g.corners) {
+        if (cx < minX) minX = cx;
+        if (cy < minY) minY = cy;
+        if (cx > maxX) maxX = cx;
+        if (cy > maxY) maxY = cy;
+      }
+      return { minX, minY, maxX, maxY };
     }
     case 'redact':
       return {
@@ -483,7 +606,16 @@ export function hitTestElement(el: CloverElement, x: number, y: number, radius =
     }
     case 'badge':
       return (x - el.x) ** 2 + (y - el.y) ** 2 <= (el.radius + radius) ** 2;
-    case 'text':
+    case 'text': {
+      const g = getTextBoxGeometry(el);
+      const [lx, ly] = rotatePoint(x, y, g.cx, g.cy, -g.rotation);
+      return (
+        lx >= g.minX - radius &&
+        lx <= g.maxX + radius &&
+        ly >= g.minY - radius &&
+        ly <= g.maxY + radius
+      );
+    }
     case 'redact': {
       const b = getElementBounds(el);
       return x >= b.minX - radius && x <= b.maxX + radius && y >= b.minY - radius && y <= b.maxY + radius;
@@ -540,7 +672,11 @@ export function translateElement(el: CloverElement, dx: number, dy: number): Clo
     case 'stroke':
       return {
         ...el,
-        points: el.points.map(([x, y, p]) => [x + dx, y + dy, p]),
+        points: el.points.map((pt) =>
+          pt.length >= 4
+            ? ([pt[0] + dx, pt[1] + dy, pt[2], pt[3]!] as PointTuple)
+            : ([pt[0] + dx, pt[1] + dy, pt[2]] as PointTuple)
+        ),
       };
     case 'shape':
       return {
@@ -574,11 +710,20 @@ export function scaleElement(
       return {
         ...el,
         size: Math.max(1, el.size * avgScale),
-        points: el.points.map(([x, y, p]) => [
-          originX + (x - originX) * scaleX,
-          originY + (y - originY) * scaleY,
-          p,
-        ]),
+        points: el.points.map((pt) =>
+          pt.length >= 4
+            ? ([
+                originX + (pt[0] - originX) * scaleX,
+                originY + (pt[1] - originY) * scaleY,
+                pt[2],
+                pt[3]!,
+              ] as PointTuple)
+            : ([
+                originX + (pt[0] - originX) * scaleX,
+                originY + (pt[1] - originY) * scaleY,
+                pt[2],
+              ] as PointTuple)
+        ),
       };
     case 'shape':
       return {

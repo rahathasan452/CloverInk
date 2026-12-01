@@ -69,6 +69,9 @@ function renderStrokeSvg(el: StrokeElement): string {
   const outline = getStroke(el.points, { ...opts, last: true });
   const d = getSvgPathFromStroke(outline);
   if (!d) return '';
+  if (el.penType === 'pencil') {
+    return `<path d="${d}" fill="${escapeXml(el.color)}" fill-opacity="${(el.opacity * 0.85).toFixed(2)}" filter="url(#cloverink-pencil-grain)"/>`;
+  }
   const styleAttr =
     el.penType === 'highlighter' ? ' style="mix-blend-mode:multiply"' : '';
   return `<path d="${d}" fill="${escapeXml(el.color)}" fill-opacity="${el.opacity}"${styleAttr}/>`;
@@ -142,13 +145,19 @@ function renderTextSvg(el: TextElement): string {
   const maxChars = Math.max(1, ...lines.map((l) => l.length));
   const boldMult = el.fontWeight === 'bold' ? 1.07 : 1;
   const boxStyle = el.boxStyle || (el.bgColor ? 'pill' : 'none');
-  const padX = boxStyle === 'sticky' || boxStyle === 'callout' ? 12 : 8;
-  const padY = boxStyle === 'sticky' || boxStyle === 'callout' ? 10 : 5;
-  const maxWidth = maxChars * el.fontSize * 0.62 * boldMult;
+  const padX = boxStyle === 'sticky' || boxStyle === 'callout' ? 12 : boxStyle === 'pill' ? 8 : 4;
+  const padY = boxStyle === 'sticky' || boxStyle === 'callout' ? 10 : boxStyle === 'pill' ? 5 : 2;
+  const maxWidth = Math.max(16, maxChars * el.fontSize * 0.62 * boldMult);
   const boxW = maxWidth + padX * 2;
   const boxH = lines.length * lineHeight + padY * 2;
+  const cx = el.x - padX + boxW / 2;
+  const cy = el.y - padY + boxH / 2;
+  const deg = el.rotation ? (el.rotation * 180) / Math.PI : 0;
+  const groupOpen = deg
+    ? `<g transform="rotate(${deg.toFixed(2)} ${cx.toFixed(1)} ${cy.toFixed(1)})">`
+    : '<g>';
 
-  const parts: string[] = ['<g>'];
+  const parts: string[] = [groupOpen];
   if (boxStyle !== 'none') {
     const fill =
       boxStyle === 'sticky' ? '#fef08a' : el.bgColor || 'rgba(255, 255, 255, 0.92)';
@@ -273,12 +282,18 @@ export function serializeDocumentToSvg(doc: CloverInkDocument): string {
     }
   }
 
+  const hasPencil = doc.elements.some((el) => el.type === 'stroke' && el.penType === 'pencil');
+  const defsSvg = hasPencil
+    ? '<defs><filter id="cloverink-pencil-grain" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" result="noise"/><feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.65 -0.32" in="noise" result="mask"/><feComposite in="SourceGraphic" in2="mask" operator="in"/></filter></defs>'
+    : '';
+
   const metadataJson = escapeCdata(JSON.stringify(doc));
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb.minX} ${vb.minY} ${vb.width} ${vb.height}" width="${vb.width}" height="${vb.height}" data-cloverink="1" data-adaptive-theme="${doc.adaptToTheme ? '1' : '0'}">`,
     `<metadata id="cloverink-data"><![CDATA[${metadataJson}]]></metadata>`,
+    defsSvg,
     bg,
     templateSvg,
     ...bodyParts,

@@ -8,7 +8,7 @@
 
 ### Stylus-First Ink & Paper
 - **Movable 1-Line Floating Toolbar & Editable Layout:** Stays on a single clean row (never wraps to 2 lines), drags anywhere on the canvas via its grip handle (double-click the handle to reset), collapses to a compact Zen toggle, lets you adjust **Toolbar icon size (`14–28 px`)** in **Settings → Editor**, and lets you reorder or choose which tools live on the 1-line bar vs. the **`...` More** menu in **Settings → Toolbar layout**.
-- **Smooth Vector Ink & Quick Stroke Sizes:** Fountain ink, ballpoint, pencil, and multiply highlighter with 60–120Hz pen input, optional pressure/tilt sensitivity, and a live `px` pill on the toolbar (`S/M/L/XL` quick chips, exact `px` input, or slider).
+- **Smooth Vector Ink & Samsung Notes-Style Graphite Pencil:** Fountain ink, ballpoint, textured tilt-shading graphite **Pencil** (with realistic paper-grain texture that widens naturally when tilting your stylus), and multiply highlighter with 60–120Hz pen input, optional pressure/tilt sensitivity, and a live `px` pill on the toolbar (`S/M/L/XL` quick chips, exact `px` input, or slider).
 - **Customizable Canvas Pointer:** Choose your preferred hover/drawing pointer figure (**Circle ring**, **Filled dot**, **Pen nib**, **Crosshair (+)**, **Target reticle**, **Diamond tip**, or **System default cursor**) and adjust its size (`4–32 px`) under **Settings → Stylus and canvas**.
 - **4 Pinned Favorite Pen Slots:** Keep your go-to colors and nibs one tap away on the toolbar, and customize them anytime via **Update pinned preset slot**.
 - **Smart Auto-Stylus Palm Rejection:** Touch drawing works out of the box on phones and tablets. As soon as a stylus touches the canvas, CloverInk automatically enables **Stylus-only mode** in both inline notes and workspace tabs (fingers pan/scroll/zoom without leaving stray marks) — or toggle it anytime from the HUD or toolbar.
@@ -21,7 +21,7 @@
   - **Annotated Copy (Non-Destructive Default):** Keeps your original image untouched and creates an annotated `.png` copy with embedded editable strokes.
   - **Smart Overwrite:** Backs up the clean original inside `.cloverink/originals/` and embeds editable strokes into the image so you can still erase, move, or **Restore original image** later.
   - **Permanent Bake (Destructive):** Flattens all edits and redactions directly onto the image with zero metadata or backup — ideal for permanent redaction.
-- **Rich Text & Annotation Callouts:** Properly scaled rich **Text Mode** (`S/M/L/XL` + exact `px` size, **Bold**, *Italic*, Sans / Serif / Mono / Handwriting fonts, alignment, and **Pill**, **Sticky Note**, **Callout**, or **None** box styles), arrows, lines, rectangles, ellipses, blur / pixelate / solid redaction boxes, non-destructive crop, rotate ±90°, flip H/V, and expandable canvas margins.
+- **Direct On-Canvas Text (Resize & Rotate):** Tap anywhere directly on an image or note in Text Mode to type right in place (no popup dialog box), style inline with a slim floating bar (`A−/A+`, **Bold**, *Italic*, Sans / Serif / Mono / Casual fonts, **No box / Pill / Sticky / Callout**, color), then drag corners to **resize** or drag the top knob to **rotate** smoothly to any angle. Plus arrows, lines, rectangles, ellipses, blur / pixelate / solid redaction boxes, non-destructive crop, rotate ±90°, flip H/V, and expandable canvas margins.
 
 ### Erasable & Direct Object Editing
 - **Dual Eraser & Scribble-to-Erase:** **Partial (split)** vector eraser cuts through strokes while leaving remaining segments editable, plus a **Whole stroke** eraser, smooth live eraser radius preview ring, and quick back-and-forth scribble erasing.
@@ -39,7 +39,6 @@
 ### Tablet & Android Clipboard Image Paste
 - **Paste Clipboard Images & Screenshots Directly into Notes:** On Android tablets and phones (where standard clipboard pasting often fails or pastes text labels like `clip_capture...` when copying screenshots), CloverInk automatically detects raw image bytes, local clipboard URIs, and keyboard clipboard pastes from **Ctrl+V / Long-press Paste** or **Samsung Keyboard / Gboard clipboard history**, saves them cleanly to your vault attachments, and inserts the Markdown image embed.
 - **Quick Paste & Annotate Commands:** Run **Paste image from clipboard into note** (or long-press inside a note and choose **CloverInk: Paste image from clipboard**) or **Annotate image from clipboard**. When Android restricts silent clipboard access or sends a Samsung `clip_capture` stub, CloverInk opens a quick paste box ready for your keyboard clipboard bar or file picker.
-- **Built-in S-Pen & Clipboard Verifier:** Open **Settings → Stylus and canvas → Verify S-Pen and clipboard events** (or run **CloverInk: Test S-Pen and clipboard diagnostics**) to verify live S-Pen detection (`pointerType: pen`, pressure, tilt), check what side-button events your tablet sends to Obsidian, and inspect copied screenshot clipboard payloads.
 
 ---
 

@@ -5,8 +5,12 @@ import {
   getElementBounds,
   getElementBoundsCached,
   getSelectionBounds,
+  getTextBoxGeometry,
+  getTextRotateHandlePos,
   hitTestElement,
   recolorElement,
+  resolveCanvasFontFamily,
+  rotatePoint,
   scaleElement,
   selectElementsInLasso,
   simplifyPoints,
@@ -140,6 +144,9 @@ export class CloverCanvasEditor {
   private hudZoomBtn!: HTMLButtonElement;
   private hudModeBadge!: HTMLElement;
   private inlineOverlayEl: HTMLElement | null = null;
+  private inlineTextBarEl: HTMLElement | null = null;
+  private editingTextId: string | null = null;
+  private commitActiveTextEdit: (() => void) | null = null;
   private undoBtn!: HTMLButtonElement;
   private redoBtn!: HTMLButtonElement;
   private saveBtn!: HTMLButtonElement;
@@ -163,12 +170,23 @@ export class CloverCanvasEditor {
   private eraserMutated = false;
   private lassoPoints: [number, number][] = [];
   private selectedIds = new Set<string>();
-  private dragSelectionMode: 'none' | 'move' | 'scale' | 'endpoint' = 'none';
+  private dragSelectionMode: 'none' | 'move' | 'scale' | 'rotate' | 'endpoint' = 'none';
   private scaleCornerIndex = -1;
   private endpointIndex: 0 | 1 = 0;
   private dragStartDoc: { x: number; y: number } | null = null;
   private preTransformDoc: CloverInkDocument | null = null;
   private scaleOriginBounds: { minX: number; minY: number; maxX: number; maxY: number } | null = null;
+  private rotateOriginCenter: { x: number; y: number } | null = null;
+  private rotateStartAngle = 0;
+  private rotateInitialRad = 0;
+  private scaleTextOrigin: {
+    cx: number;
+    cy: number;
+    startDist: number;
+    fontSize: number;
+    x: number;
+    y: number;
+  } | null = null;
 
   // Draw & Hold shape snap
   private holdTimer: number | null = null;
@@ -1160,13 +1178,45 @@ export class CloverCanvasEditor {
     });
   }
 
+  private getSingleSelectedText(): TextElement | null {
+    if (this.selectedIds.size !== 1) return null;
+    const only = this.doc.elements.find((el) => this.selectedIds.has(el.id));
+    return only && only.type === 'text' ? only : null;
+  }
+
   private buildSelectionBar(): void {
     const bar = this.selectionBarEl;
     bar.empty();
 
+    const singleText = this.getSingleSelectedText();
+    if (singleText) {
+      const editBtn = bar.createEl('button', { text: 'Edit text', cls: 'cloverink-mini-btn mod-cta' });
+      editBtn.addEventListener('click', () => {
+        const current = this.getSingleSelectedText();
+        if (current) {
+          this.openInlineTextInput(current.x, current.y, current);
+        }
+      });
+
+      if (singleText.rotation && Math.abs(singleText.rotation) > 0.01) {
+        const resetRotBtn = bar.createEl('button', { text: '0°', cls: 'cloverink-mini-btn' });
+        resetRotBtn.addEventListener('click', () => {
+          const current = this.getSingleSelectedText();
+          if (!current) return;
+          this.commitDocumentChange({
+            ...this.doc,
+            elements: this.doc.elements.map((el) =>
+              el.id === current.id && el.type === 'text' ? { ...el, rotation: 0 } : el
+            ),
+          });
+          this.updateSelectionBar();
+        });
+      }
+    }
+
     const colorInput = bar.createEl('input', {
       type: 'color',
-      value: this.color,
+      value: singleText ? singleText.color : this.color,
       cls: 'cloverink-inline-color',
       attr: { 'aria-label': 'Recolor selected' },
     });
@@ -1226,6 +1276,7 @@ export class CloverCanvasEditor {
 
   private updateSelectionBar(): void {
     if (this.selectedIds.size > 0) {
+      this.buildSelectionBar();
       this.selectionBarEl.removeClass('is-hidden');
     } else {
       this.selectionBarEl.addClass('is-hidden');
@@ -1274,8 +1325,12 @@ export class CloverCanvasEditor {
   }
 
   private setActiveTool(tool: ToolType): void {
+    if (this.commitActiveTextEdit) {
+      this.commitActiveTextEdit();
+    }
     this.activeTool = tool;
-    if (tool !== 'lasso' && this.selectedIds.size > 0) {
+    const keepSingleText = tool === 'text' && this.getSingleSelectedText() !== null;
+    if (tool !== 'lasso' && !keepSingleText && this.selectedIds.size > 0) {
       this.selectedIds.clear();
       this.updateSelectionBar();
     }
@@ -2305,8 +2360,83 @@ export class CloverCanvasEditor {
     }, 1100);
   }
 
+  private computePointerTilt(ev: PointerEvent): number {
+    if (ev.pointerType !== 'pen') return 0;
+    const tx = ev.tiltX || 0;
+    const ty = ev.tiltY || 0;
+    if (tx === 0 && ty === 0) return 0;
+    return Math.min(1, Math.hypot(tx, ty) / 65);
+  }
+
+  private tryStartSingleTextHandleInteraction(pt: { x: number; y: number }): boolean {
+    const singleText = this.getSingleSelectedText();
+    if (!singleText) return false;
+
+    const geom = getTextBoxGeometry(singleText);
+    const pad = 6 / this.scale;
+    const stemLen = 24 / this.scale;
+    const bx = geom.minX - pad;
+    const by = geom.minY - pad;
+    const bw = geom.width + pad * 2;
+    const bh = geom.height + pad * 2;
+
+    // 1. Top circular rotation knob
+    const [rx, ry] = getTextRotateHandlePos(geom, pad, stemLen);
+    if (Math.hypot(pt.x - rx, pt.y - ry) <= 18 / this.scale) {
+      this.dragSelectionMode = 'rotate';
+      this.rotateOriginCenter = { x: geom.cx, y: geom.cy };
+      this.rotateStartAngle = Math.atan2(pt.y - geom.cy, pt.x - geom.cx);
+      this.rotateInitialRad = geom.rotation;
+      this.dragStartDoc = pt;
+      this.preTransformDoc = this.history.getCurrent();
+      return true;
+    }
+
+    // 2. 4 rotated corner resize handles
+    const corners: [number, number][] = [
+      rotatePoint(bx, by, geom.cx, geom.cy, geom.rotation),
+      rotatePoint(bx + bw, by, geom.cx, geom.cy, geom.rotation),
+      rotatePoint(bx + bw, by + bh, geom.cx, geom.cy, geom.rotation),
+      rotatePoint(bx, by + bh, geom.cx, geom.cy, geom.rotation),
+    ];
+    const cornerIdx = corners.findIndex(
+      ([cx, cy]) => Math.hypot(pt.x - cx, pt.y - cy) <= 16 / this.scale
+    );
+    if (cornerIdx !== -1) {
+      this.dragSelectionMode = 'scale';
+      this.scaleCornerIndex = cornerIdx;
+      this.scaleTextOrigin = {
+        cx: geom.cx,
+        cy: geom.cy,
+        startDist: Math.max(12, Math.hypot(pt.x - geom.cx, pt.y - geom.cy)),
+        fontSize: singleText.fontSize,
+        x: singleText.x,
+        y: singleText.y,
+      };
+      this.dragStartDoc = pt;
+      this.preTransformDoc = this.history.getCurrent();
+      return true;
+    }
+
+    // 3. Inside rotated text box -> move
+    if (hitTestElement(singleText, pt.x, pt.y, 8 / this.scale)) {
+      this.dragSelectionMode = 'move';
+      this.dragStartDoc = pt;
+      this.preTransformDoc = this.history.getCurrent();
+      return true;
+    }
+
+    return false;
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
     this.closePopover();
+
+    // If an inline direct text input is open, tapping anywhere on the canvas commits it cleanly
+    if (this.commitActiveTextEdit) {
+      this.commitActiveTextEdit();
+      return;
+    }
 
     // Auto-enable Stylus-Only palm rejection the first time a real stylus touches the canvas
     if (e.pointerType === 'pen' && !this.penOnlyMode && !this.userToggledPalmMode) {
@@ -2384,7 +2514,7 @@ export class CloverCanvasEditor {
         .reverse()
         .find((el): el is TextElement => el.type === 'text' && hitTestElement(el, pt.x, pt.y, 12 / this.scale));
       if (hitText) {
-        this.openInlineTextInput(hitText.x, hitText.y, e.clientX, e.clientY, hitText);
+        this.openInlineTextInput(hitText.x, hitText.y, hitText);
         return;
       }
     }
@@ -2396,13 +2526,16 @@ export class CloverCanvasEditor {
       // Ignore if capture is unavailable
     }
     const pressure = e.pointerType === 'pen' ? e.pressure || 0.5 : 0.5;
+    const tilt = this.computePointerTilt(e);
 
     if (this.activeTool === 'pen' || this.activeTool === 'highlighter') {
       const isHl = this.activeTool === 'highlighter';
       const penType: PenType = isHl ? 'highlighter' : this.penType;
       const simulatePressure = e.pointerType !== 'pen';
       this.snappedShapeFromHold = null;
-      this.currentStrokePoints = [[pt.x, pt.y, pressure]];
+      this.currentStrokePoints = [
+        penType === 'pencil' && tilt > 0.05 ? [pt.x, pt.y, pressure, tilt] : [pt.x, pt.y, pressure],
+      ];
       this.draftElement = {
         id: generateId(),
         type: 'stroke',
@@ -2431,6 +2564,10 @@ export class CloverCanvasEditor {
 
     if (this.activeTool === 'lasso') {
       if (this.selectedIds.size > 0) {
+        if (this.tryStartSingleTextHandleInteraction(pt)) {
+          return;
+        }
+
         const selectedEls = this.doc.elements.filter((el) => this.selectedIds.has(el.id));
 
         // Direct endpoint handle dragging for single line/arrow
@@ -2549,15 +2686,31 @@ export class CloverCanvasEditor {
     }
 
     if (this.activeTool === 'text') {
-      this.activePointerId = null;
+      // Allow moving, resizing, and rotating a selected text element directly while in Text mode
+      if (this.tryStartSingleTextHandleInteraction(pt)) {
+        return;
+      }
+
       const existing = [...this.doc.elements]
         .reverse()
         .find((el): el is TextElement => el.type === 'text' && hitTestElement(el, pt.x, pt.y, 10 / this.scale));
       if (existing) {
-        this.openInlineTextInput(existing.x, existing.y, e.clientX, e.clientY, existing);
-      } else {
-        this.openInlineTextInput(pt.x, pt.y, e.clientX, e.clientY);
+        this.selectedIds = new Set([existing.id]);
+        this.updateSelectionBar();
+        this.dragSelectionMode = 'move';
+        this.dragStartDoc = pt;
+        this.preTransformDoc = this.history.getCurrent();
+        this.requestRender();
+        return;
       }
+
+      if (this.selectedIds.size > 0) {
+        this.selectedIds.clear();
+        this.updateSelectionBar();
+        this.requestRender();
+      }
+      this.activePointerId = null;
+      this.openInlineTextInput(pt.x, pt.y);
       return;
     }
 
@@ -2662,7 +2815,12 @@ export class CloverCanvasEditor {
         for (const ev of events) {
           const pt = this.screenToDoc(ev.clientX, ev.clientY);
           const pressure = ev.pointerType === 'pen' ? ev.pressure || 0.5 : 0.5;
-          this.currentStrokePoints.push([pt.x, pt.y, pressure]);
+          const evTilt = this.computePointerTilt(ev);
+          this.currentStrokePoints.push(
+            this.draftElement.penType === 'pencil' && evTilt > 0.05
+              ? [pt.x, pt.y, pressure, evTilt]
+              : [pt.x, pt.y, pressure]
+          );
         }
         this.draftElement = {
           ...this.draftElement,
@@ -2699,7 +2857,64 @@ export class CloverCanvasEditor {
       return;
     }
 
-    if (this.activeTool === 'lasso') {
+    if (this.activeTool === 'lasso' || (this.activeTool === 'text' && this.dragSelectionMode !== 'none')) {
+      if (this.dragSelectionMode === 'rotate' && this.rotateOriginCenter && this.preTransformDoc) {
+        const { x: cx, y: cy } = this.rotateOriginCenter;
+        const curAngle = Math.atan2(pt.y - cy, pt.x - cx);
+        let nextRad = this.rotateInitialRad + (curAngle - this.rotateStartAngle);
+        // Normalize to [-PI, PI]
+        while (nextRad > Math.PI) nextRad -= Math.PI * 2;
+        while (nextRad < -Math.PI) nextRad += Math.PI * 2;
+
+        let deg = (nextRad * 180) / Math.PI;
+        if (e.shiftKey) {
+          deg = Math.round(deg / 15) * 15;
+          nextRad = (deg * Math.PI) / 180;
+        } else {
+          // Gentle magnetic snap near 0°, ±45°, ±90°, ±135°, ±180°
+          const nearest45 = Math.round(deg / 45) * 45;
+          if (Math.abs(deg - nearest45) <= 3.5) {
+            deg = nearest45;
+            nextRad = (deg * Math.PI) / 180;
+          }
+        }
+
+        this.doc = {
+          ...this.preTransformDoc,
+          elements: this.preTransformDoc.elements.map((el) =>
+            this.selectedIds.has(el.id) && el.type === 'text' ? { ...el, rotation: nextRad } : el
+          ),
+        };
+        this.showSnapHint(`${Math.round(deg)}°`);
+        this.requestRender();
+        return;
+      }
+
+      if (this.dragSelectionMode === 'scale' && this.scaleTextOrigin && this.preTransformDoc) {
+        const { cx, cy, startDist, fontSize: origFontSize } = this.scaleTextOrigin;
+        const curDist = Math.hypot(pt.x - cx, pt.y - cy);
+        const ratio = Math.max(0.25, Math.min(6, curDist / startDist));
+        const nextFontSize = Math.max(10, Math.min(220, Math.round(origFontSize * ratio)));
+
+        this.doc = {
+          ...this.preTransformDoc,
+          elements: this.preTransformDoc.elements.map((el) => {
+            if (!this.selectedIds.has(el.id) || el.type !== 'text') return el;
+            const resized: TextElement = { ...el, fontSize: nextFontSize };
+            const nextGeom = getTextBoxGeometry(resized);
+            // Keep rotated text centered on its original center while resizing
+            return {
+              ...resized,
+              x: resized.x + (cx - nextGeom.cx),
+              y: resized.y + (cy - nextGeom.cy),
+            };
+          }),
+        };
+        this.showSnapHint(`${nextFontSize}px`);
+        this.requestRender();
+        return;
+      }
+
       if (this.dragSelectionMode === 'endpoint' && this.preTransformDoc) {
         this.doc = {
           ...this.preTransformDoc,
@@ -2958,12 +3173,16 @@ export class CloverCanvasEditor {
       this.lastErasedPt = null;
       this.eraserMutated = false;
       this.preTransformDoc = null;
-    } else if (this.activeTool === 'lasso') {
+    } else if (
+      this.activeTool === 'lasso' ||
+      (this.activeTool === 'text' && this.dragSelectionMode !== 'none')
+    ) {
       if (this.dragSelectionMode !== 'none') {
         const movedSomething =
           this.dragStartDoc !== null &&
           (this.dragSelectionMode === 'endpoint' ||
             this.dragSelectionMode === 'scale' ||
+            this.dragSelectionMode === 'rotate' ||
             Math.hypot(
               this.screenToDoc(e.clientX, e.clientY).x - this.dragStartDoc.x,
               this.screenToDoc(e.clientX, e.clientY).y - this.dragStartDoc.y
@@ -2971,13 +3190,16 @@ export class CloverCanvasEditor {
         this.dragSelectionMode = 'none';
         this.dragStartDoc = null;
         this.scaleOriginBounds = null;
+        this.scaleTextOrigin = null;
+        this.rotateOriginCenter = null;
         this.preTransformDoc = null;
         if (movedSomething) {
           this.commitDocumentChange({ ...this.doc });
+          this.updateSelectionBar();
         } else {
           this.requestRender();
         }
-      } else {
+      } else if (this.activeTool === 'lasso') {
         if (this.lassoPoints.length > 4) {
           const ids = selectElementsInLasso(this.doc.elements, this.lassoPoints);
           this.selectedIds = new Set(ids);
@@ -3060,6 +3282,8 @@ export class CloverCanvasEditor {
       this.preTransformDoc = null;
     }
     this.dragSelectionMode = 'none';
+    this.scaleTextOrigin = null;
+    this.rotateOriginCenter = null;
     this.requestRender();
   }
 
@@ -3131,88 +3355,153 @@ export class CloverCanvasEditor {
     return Math.max(24, Math.min(48, Math.round(maxDim * 0.024)));
   }
 
+  private cleanupInlineTextEditor(): void {
+    this.inlineOverlayEl?.remove();
+    this.inlineOverlayEl = null;
+    this.inlineTextBarEl?.remove();
+    this.inlineTextBarEl = null;
+    this.commitActiveTextEdit = null;
+    if (this.editingTextId) {
+      this.editingTextId = null;
+      this.requestRender();
+    }
+  }
+
   private openInlineTextInput(
     docX: number,
     docY: number,
-    clientX: number,
-    clientY: number,
     existing?: TextElement
   ): void {
-    this.inlineOverlayEl?.remove();
-    const wrapRect = this.canvasWrapEl.getBoundingClientRect();
-    const overlay = this.canvasWrapEl.createDiv({ cls: 'cloverink-text-overlay cloverink-rich-text-overlay' });
-    overlay.setCssStyles({
-      left: `${Math.max(8, Math.min(wrapRect.width - 330, clientX - wrapRect.left))}px`,
-      top: `${Math.max(8, Math.min(wrapRect.height - 210, clientY - wrapRect.top))}px`,
-    });
+    this.cleanupInlineTextEditor();
 
+    const wrapRect = this.canvasWrapEl.getBoundingClientRect();
     let fontSize = existing ? existing.fontSize : this.getDefaultTextFontSize();
     let fontWeight: 'normal' | 'bold' = existing?.fontWeight || 'normal';
     let fontStyle: 'normal' | 'italic' = existing?.fontStyle || 'normal';
     let fontFamily: TextFontFamily = existing?.fontFamily || 'sans';
     let align: TextAlign = existing?.align || 'left';
     let boxStyle: TextBoxStyle =
-      existing?.boxStyle || (existing?.bgColor ? 'pill' : existing ? 'none' : 'pill');
-    let textColor = existing ? existing.color : boxStyle === 'none' ? this.color : '#111827';
+      existing?.boxStyle || (existing?.bgColor ? 'pill' : 'none');
+    const isDarkTheme = document.body.classList.contains('theme-dark');
+    const defaultTextColor =
+      this.doc.kind === 'note' && this.doc.adaptToTheme && isDarkTheme && this.color === '#111827'
+        ? '#f1f5f9'
+        : this.color;
+    let textColor = existing ? existing.color : defaultTextColor;
+    const rotation = existing?.rotation || 0;
 
-    // Row 1: Size presets + exact numeric px
-    const sizeBar = overlay.createDiv({ cls: 'cloverink-text-toolbar' });
-    const sizePresets = [
-      { label: 'S', val: 20 },
-      { label: 'M', val: 28 },
-      { label: 'L', val: 40 },
-      { label: 'XL', val: 56 },
-    ];
-    const sizeButtons: HTMLButtonElement[] = [];
-    const sizeInput = sizeBar.createEl('input', {
-      type: 'number',
-      cls: 'cloverink-font-input',
-      attr: { min: '10', max: '120', value: String(Math.round(fontSize)), 'aria-label': 'Font size in pixels' },
-    });
+    if (existing) {
+      this.editingTextId = existing.id;
+      this.selectedIds.clear();
+      this.updateSelectionBar();
+      this.requestRender();
+    }
 
-    const textarea = overlay.createEl('textarea', {
-      cls: 'cloverink-text-area',
-      attr: { placeholder: 'Type annotation...', rows: '3' },
+    // Direct transparent/WYSIWYG textarea right on top of the image/canvas (no popup modal box)
+    const textarea = this.canvasWrapEl.createEl('textarea', {
+      cls: 'cloverink-direct-text-input',
+      attr: {
+        placeholder: 'Type here...',
+        rows: '1',
+        spellcheck: 'false',
+        'aria-label': 'Direct canvas text input',
+      },
     });
     if (existing) {
       textarea.value = existing.text;
     }
 
-    const syncTextareaPreview = () => {
-      const previewSize = Math.max(13, Math.min(26, Math.round(fontSize * 0.55)));
+    // Compact single-row floating format pill hovering neatly above the text cursor
+    const bar = this.canvasWrapEl.createDiv({ cls: 'cloverink-direct-text-bar' });
+    bar.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    textarea.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+
+    const syncDirectTextStyle = () => {
+      const scaledFont = Math.max(12, fontSize * this.scale);
+      const padX =
+        (boxStyle === 'sticky' || boxStyle === 'callout' ? 12 : boxStyle === 'pill' ? 8 : 4) *
+        this.scale;
+      const padY =
+        (boxStyle === 'sticky' || boxStyle === 'callout' ? 10 : boxStyle === 'pill' ? 5 : 2) *
+        this.scale;
+
+      const screenX = this.offsetX + docX * this.scale - padX;
+      const screenY = this.offsetY + docY * this.scale - padY;
+
+      const bg =
+        boxStyle === 'sticky'
+          ? '#fef08a'
+          : boxStyle === 'callout'
+            ? 'rgba(255, 255, 255, 0.96)'
+            : boxStyle === 'pill'
+              ? 'rgba(255, 255, 255, 0.92)'
+              : 'transparent';
+      const displayColor = boxStyle === 'sticky' ? '#111827' : textColor;
+
+      const lines = (textarea.value || 'Type here...').split('\n');
+      const maxChars = Math.max(6, ...lines.map((l) => l.length));
+      const estW = Math.max(
+        90,
+        Math.min(wrapRect.width - 24, maxChars * scaledFont * 0.68 + padX * 2 + 24)
+      );
+
       textarea.setCssStyles({
-        fontSize: `${previewSize}px`,
+        left: `${Math.max(4, Math.min(wrapRect.width - 100, screenX))}px`,
+        top: `${Math.max(4, Math.min(wrapRect.height - 44, screenY))}px`,
+        width: `${Math.round(estW)}px`,
+        fontSize: `${scaledFont}px`,
+        lineHeight: '1.3',
         fontWeight: fontWeight === 'bold' ? '700' : '400',
         fontStyle,
+        fontFamily: resolveCanvasFontFamily(fontFamily),
         textAlign: align,
+        color: displayColor,
+        backgroundColor: bg,
+        padding: `${Math.round(padY)}px ${Math.round(padX)}px`,
+        transform: rotation ? `rotate(${rotation}rad)` : 'none',
       });
-      sizeButtons.forEach((btn, idx) => {
-        btn.toggleClass('is-active', sizePresets[idx].val === fontSize);
+
+      textarea.setCssStyles({ height: 'auto' });
+      const nextH = Math.max(Math.ceil(scaledFont * 1.3 + padY * 2), textarea.scrollHeight);
+      textarea.setCssStyles({ height: `${nextH}px` });
+
+      const barRect = bar.getBoundingClientRect();
+      const barW = barRect.width || 320;
+      const barH = barRect.height || 38;
+      const barLeft = Math.max(8, Math.min(wrapRect.width - barW - 8, screenX));
+      const barTop =
+        screenY - barH - 10 >= 8
+          ? screenY - barH - 10
+          : Math.min(wrapRect.height - barH - 8, screenY + nextH + 10);
+      bar.setCssStyles({
+        left: `${Math.round(barLeft)}px`,
+        top: `${Math.round(barTop)}px`,
       });
     };
 
-    for (const sp of sizePresets) {
-      const sb = sizeBar.createEl('button', {
-        text: sp.label,
-        cls: `cloverink-mini-btn ${fontSize === sp.val ? 'is-active' : ''}`,
-        attr: { type: 'button', 'aria-label': `${sp.val}px` },
-      });
-      sb.addEventListener('click', () => {
-        fontSize = sp.val;
-        sizeInput.value = String(sp.val);
-        syncTextareaPreview();
-      });
-      sizeButtons.push(sb);
-    }
-    sizeBar.appendChild(sizeInput);
-    sizeInput.addEventListener('change', () => {
-      fontSize = Math.max(10, Math.min(120, Number(sizeInput.value) || 28));
-      syncTextareaPreview();
+    const decBtn = bar.createEl('button', {
+      text: 'A-',
+      cls: 'cloverink-mini-btn',
+      attr: { type: 'button', 'aria-label': 'Decrease font size' },
+    });
+    decBtn.addEventListener('click', () => {
+      fontSize = Math.max(10, Math.round(fontSize * 0.85));
+      syncDirectTextStyle();
+      textarea.focus();
     });
 
-    // Row 2: Bold, Italic, Font family, Align, Box style, Color
-    const fmtBar = overlay.createDiv({ cls: 'cloverink-text-toolbar' });
-    const boldBtn = fmtBar.createEl('button', {
+    const incBtn = bar.createEl('button', {
+      text: 'A+',
+      cls: 'cloverink-mini-btn',
+      attr: { type: 'button', 'aria-label': 'Increase font size' },
+    });
+    incBtn.addEventListener('click', () => {
+      fontSize = Math.min(180, Math.round(fontSize * 1.18));
+      syncDirectTextStyle();
+      textarea.focus();
+    });
+
+    const boldBtn = bar.createEl('button', {
       text: 'B',
       cls: `cloverink-mini-btn cloverink-bold-btn ${fontWeight === 'bold' ? 'is-active' : ''}`,
       attr: { type: 'button', 'aria-label': 'Bold' },
@@ -3220,10 +3509,11 @@ export class CloverCanvasEditor {
     boldBtn.addEventListener('click', () => {
       fontWeight = fontWeight === 'bold' ? 'normal' : 'bold';
       boldBtn.toggleClass('is-active', fontWeight === 'bold');
-      syncTextareaPreview();
+      syncDirectTextStyle();
+      textarea.focus();
     });
 
-    const italicBtn = fmtBar.createEl('button', {
+    const italicBtn = bar.createEl('button', {
       text: 'I',
       cls: `cloverink-mini-btn cloverink-italic-btn ${fontStyle === 'italic' ? 'is-active' : ''}`,
       attr: { type: 'button', 'aria-label': 'Italic' },
@@ -3231,10 +3521,11 @@ export class CloverCanvasEditor {
     italicBtn.addEventListener('click', () => {
       fontStyle = fontStyle === 'italic' ? 'normal' : 'italic';
       italicBtn.toggleClass('is-active', fontStyle === 'italic');
-      syncTextareaPreview();
+      syncDirectTextStyle();
+      textarea.focus();
     });
 
-    const fontSelect = fmtBar.createEl('select', {
+    const fontSelect = bar.createEl('select', {
       cls: 'cloverink-mini-select',
       attr: { 'aria-label': 'Font family' },
     });
@@ -3250,29 +3541,19 @@ export class CloverCanvasEditor {
     }
     fontSelect.addEventListener('change', () => {
       fontFamily = fontSelect.value as TextFontFamily;
+      syncDirectTextStyle();
+      textarea.focus();
     });
 
-    const alignBtn = fmtBar.createEl('button', {
-      text: align.toUpperCase()[0],
-      cls: 'cloverink-mini-btn',
-      attr: { type: 'button', 'aria-label': 'Cycle alignment (Left / Center / Right)' },
-    });
-    alignBtn.addEventListener('click', () => {
-      const order: TextAlign[] = ['left', 'center', 'right'];
-      align = order[(order.indexOf(align) + 1) % order.length];
-      alignBtn.setText(align.toUpperCase()[0]);
-      syncTextareaPreview();
-    });
-
-    const boxSelect = fmtBar.createEl('select', {
+    const boxSelect = bar.createEl('select', {
       cls: 'cloverink-mini-select',
       attr: { 'aria-label': 'Box style' },
     });
     const boxes: { id: TextBoxStyle; label: string }[] = [
+      { id: 'none', label: 'No box' },
       { id: 'pill', label: 'Pill' },
       { id: 'sticky', label: 'Sticky' },
       { id: 'callout', label: 'Callout' },
-      { id: 'none', label: 'No box' },
     ];
     for (const b of boxes) {
       const opt = boxSelect.createEl('option', { text: b.label, attr: { value: b.id } });
@@ -3280,9 +3561,11 @@ export class CloverCanvasEditor {
     }
     boxSelect.addEventListener('change', () => {
       boxStyle = boxSelect.value as TextBoxStyle;
+      syncDirectTextStyle();
+      textarea.focus();
     });
 
-    const colorInput = fmtBar.createEl('input', {
+    const colorInput = bar.createEl('input', {
       type: 'color',
       value: textColor,
       cls: 'cloverink-inline-color',
@@ -3290,17 +3573,12 @@ export class CloverCanvasEditor {
     });
     colorInput.addEventListener('input', () => {
       textColor = colorInput.value;
+      syncDirectTextStyle();
     });
 
-    // Move textarea below formatting bars
-    overlay.appendChild(textarea);
-    syncTextareaPreview();
-
-    const actions = overlay.createDiv({ cls: 'cloverink-text-actions' });
     const commitText = () => {
-      const val = textarea.value.trim();
-      overlay.remove();
-      this.inlineOverlayEl = null;
+      const val = textarea.value.replace(/\s+$/, '');
+      this.cleanupInlineTextEditor();
       const bgColor =
         boxStyle === 'sticky'
           ? '#fef08a'
@@ -3311,7 +3589,9 @@ export class CloverCanvasEditor {
               : undefined;
 
       if (existing) {
-        if (!val) {
+        if (!val.trim()) {
+          this.selectedIds.clear();
+          this.updateSelectionBar();
           this.commitDocumentChange({
             ...this.doc,
             elements: this.doc.elements.filter((e) => e.id !== existing.id),
@@ -3328,7 +3608,10 @@ export class CloverCanvasEditor {
             boxStyle,
             color: textColor,
             bgColor,
+            rotation,
           };
+          this.selectedIds = new Set([updated.id]);
+          this.updateSelectionBar();
           this.commitDocumentChange(
             {
               ...this.doc,
@@ -3337,7 +3620,7 @@ export class CloverCanvasEditor {
             updated
           );
         }
-      } else if (val) {
+      } else if (val.trim()) {
         const el: TextElement = {
           id: generateId(),
           type: 'text',
@@ -3346,6 +3629,7 @@ export class CloverCanvasEditor {
           text: val,
           color: textColor,
           fontSize,
+          rotation: 0,
           fontWeight,
           fontStyle,
           fontFamily,
@@ -3353,6 +3637,8 @@ export class CloverCanvasEditor {
           boxStyle,
           bgColor,
         };
+        this.selectedIds = new Set([el.id]);
+        this.updateSelectionBar();
         this.commitDocumentChange(
           {
             ...this.doc,
@@ -3363,33 +3649,35 @@ export class CloverCanvasEditor {
       }
     };
 
-    const doneBtn = actions.createEl('button', {
-      text: existing ? 'Update' : 'Add',
+    const doneBtn = bar.createEl('button', {
+      text: '✓',
       cls: 'cloverink-mini-btn mod-cta',
+      attr: { type: 'button', 'aria-label': 'Finish typing' },
     });
     doneBtn.addEventListener('click', commitText);
 
-    const cancelBtn = actions.createEl('button', {
-      text: 'Cancel',
-      cls: 'cloverink-mini-btn',
-    });
-    cancelBtn.addEventListener('click', () => {
-      overlay.remove();
-      this.inlineOverlayEl = null;
-    });
-
+    textarea.addEventListener('input', syncDirectTextStyle);
     textarea.addEventListener('keydown', (ev) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
         ev.preventDefault();
         commitText();
       } else if (ev.key === 'Escape') {
-        overlay.remove();
-        this.inlineOverlayEl = null;
+        ev.preventDefault();
+        this.cleanupInlineTextEditor();
       }
     });
 
-    this.inlineOverlayEl = overlay;
-    window.setTimeout(() => textarea.focus(), 10);
+    this.inlineOverlayEl = textarea;
+    this.inlineTextBarEl = bar;
+    this.commitActiveTextEdit = commitText;
+    syncDirectTextStyle();
+    window.setTimeout(() => {
+      syncDirectTextStyle();
+      textarea.focus();
+      if (existing) {
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      }
+    }, 10);
   }
 
   private recolorSelected(newColor: string): void {
@@ -3485,6 +3773,7 @@ export class CloverCanvasEditor {
 
     renderDocumentToCanvas(ctx, this.doc, this.baseImage, {
       selectedIds: this.selectedIds,
+      editingElementId: this.editingTextId,
       lassoPoints: this.lassoPoints.length > 1 ? this.lassoPoints : undefined,
       draftElement: this.draftElement,
       cropPreview: this.cropDraft,
@@ -3730,6 +4019,9 @@ export class CloverCanvasEditor {
   }
 
   private async handleDefaultSave(closeAfter: boolean, skipAutoOcr = false): Promise<void> {
+    if (this.commitActiveTextEdit) {
+      this.commitActiveTextEdit();
+    }
     if (this.doc.kind === 'note') {
       await this.performNoteSave(closeAfter, skipAutoOcr);
       return;
@@ -3884,7 +4176,7 @@ export class CloverCanvasEditor {
     this.rootEl.removeEventListener('click', this.onRootClick);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
-    this.inlineOverlayEl?.remove();
+    this.cleanupInlineTextEditor();
     this.disposeImage?.();
   }
 }

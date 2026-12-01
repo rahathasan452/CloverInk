@@ -418,6 +418,44 @@
   color: var(--text-muted);
 }
 
+.cloverink-direct-text-input {
+  position: absolute;
+  z-index: 34;
+  min-width: 60px;
+  min-height: 24px;
+  margin: 0;
+  border: 1.5px dashed var(--interactive-accent);
+  border-radius: 6px;
+  background: transparent;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  box-shadow: none;
+  transform-origin: center center;
+}
+
+.cloverink-direct-text-input:focus {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.18);
+}
+
+.cloverink-direct-text-bar {
+  position: absolute;
+  z-index: 36;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+  max-width: calc(100% - 16px);
+  overflow-x: auto;
+}
+
 .cloverink-text-overlay {
   position: absolute;
   z-index: 35;
@@ -846,88 +884,6 @@ body.theme-dark img.cloverink-adaptive-svg {
 
 .cloverink-hidden-input {
   display: none;
-}
-
-.cloverink-diag-modal {
-  min-width: 300px;
-}
-
-.cloverink-diag-badge {
-  display: inline-block;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  margin-bottom: 6px;
-}
-
-.cloverink-diag-badge-idle {
-  background: var(--background-modifier-hover);
-  color: var(--text-muted);
-}
-
-.cloverink-diag-badge-ok {
-  background: var(--interactive-accent);
-  color: var(--text-on-accent);
-}
-
-.cloverink-diag-telemetry {
-  font-family: var(--font-monospace);
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-bottom: 8px;
-  word-break: break-word;
-}
-
-.cloverink-diag-pad {
-  min-height: 108px;
-  padding: 14px;
-  border: 2px solid var(--interactive-accent);
-  border-radius: 10px;
-  background: var(--background-secondary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  touch-action: none;
-  user-select: none;
-  margin-bottom: 10px;
-}
-
-.cloverink-diag-pad-hint {
-  font-size: 12px;
-  color: var(--text-muted);
-  pointer-events: none;
-}
-
-.cloverink-diag-section-label {
-  font-size: 12px;
-  font-weight: 600;
-  margin-bottom: 4px;
-  color: var(--text-normal);
-}
-
-.cloverink-diag-paste-box {
-  min-height: 54px;
-  padding: 10px 12px;
-  border: 1.5px dashed var(--background-modifier-border-hover);
-  border-radius: 8px;
-  background: var(--background-secondary);
-  margin-bottom: 8px;
-  cursor: text;
-}
-
-.cloverink-diag-log {
-  width: 100%;
-  font-family: var(--font-monospace);
-  font-size: 11px;
-  line-height: 1.4;
-  resize: vertical;
-  background: var(--background-primary-alt);
-  color: var(--text-normal);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
-  padding: 8px;
 }
 
 @media (max-width: 720px) {

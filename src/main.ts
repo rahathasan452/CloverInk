@@ -23,7 +23,6 @@ import { ClipboardPasteModal } from './ui/ClipboardPasteModal';
 import { CloverInkModal } from './ui/CloverInkModal';
 import { CloverInkView, VIEW_TYPE_CLOVERINK } from './ui/CloverInkView';
 import { ImageOverlayManager } from './ui/ImageOverlayManager';
-import { InputDiagnosticModal } from './ui/InputDiagnosticModal';
 import { OcrResultModal } from './ui/OcrResultModal';
 
 const ANNOTATABLE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg']);
@@ -110,14 +109,6 @@ export default class CloverInkPlugin extends Plugin {
       name: 'Annotate image from clipboard',
       callback: () => {
         void this.pasteClipboardImageIntoNote(true);
-      },
-    });
-
-    this.addCommand({
-      id: 'test-spen-clipboard-diagnostics',
-      name: 'Test S-Pen and clipboard diagnostics',
-      callback: () => {
-        this.openInputDiagnostics();
       },
     });
 
@@ -281,10 +272,6 @@ export default class CloverInkPlugin extends Plugin {
     );
 
     this.overlayManager.register();
-  }
-
-  openInputDiagnostics(): void {
-    new InputDiagnosticModal(this.app).open();
   }
 
   async openNewHandwrittenNote(overrideMode?: OpenMode): Promise<void> {

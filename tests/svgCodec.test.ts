@@ -129,4 +129,43 @@ describe('svgCodec', () => {
       expect(parsedText.bgColor).toBe('#fef08a');
     }
   });
+
+  it('exports rotated text transforms and graphite pencil grain filter in SVG', () => {
+    const doc = createEmptyDocument('note', 1000, 800, true);
+    doc.elements.push(
+      {
+        id: 'rot-text-1',
+        type: 'text',
+        x: 120,
+        y: 160,
+        text: 'Angled Text',
+        color: '#ef4444',
+        fontSize: 28,
+        rotation: Math.PI / 4,
+        boxStyle: 'none',
+      },
+      {
+        id: 'pencil-1',
+        type: 'stroke',
+        penType: 'pencil',
+        color: '#111827',
+        size: 5,
+        opacity: 1,
+        simulatePressure: false,
+        points: [
+          [20, 20, 0.5, 0.6],
+          [80, 60, 0.7, 0.7],
+        ],
+      }
+    );
+
+    const svg = serializeDocumentToSvg(doc);
+    expect(svg).toContain('transform="rotate(45.00');
+    expect(svg).toContain('id="cloverink-pencil-grain"');
+    expect(svg).toContain('filter="url(#cloverink-pencil-grain)"');
+
+    const parsed = parseCloverDataFromSvg(svg);
+    const parsedText = parsed?.elements.find((e) => e.id === 'rot-text-1');
+    expect(parsedText?.type === 'text' ? parsedText.rotation : 0).toBeCloseTo(Math.PI / 4, 5);
+  });
 });

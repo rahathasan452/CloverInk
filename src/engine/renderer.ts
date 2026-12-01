@@ -9,16 +9,20 @@ import {
   ShapeElement,
   StrokeElement,
   TextElement,
-  TextFontFamily,
 } from '../types';
 import {
   getSelectionBounds,
   getStrokeOptionsForPen,
   getSvgPathFromStroke,
+  getTextBoxGeometry,
+  getTextRotateHandlePos,
+  resolveCanvasFontFamily,
+  rotatePoint,
 } from './geometry';
 
 export interface RenderOverlayOptions {
   selectedIds?: Set<string>;
+  editingElementId?: string | null;
   lassoPoints?: [number, number][];
   draftElement?: CloverElement | null;
   cropPreview?: CropRect | null;
@@ -54,9 +58,103 @@ function adaptColorForDarkPreview(color: string, adapt: boolean): string {
   return color;
 }
 
-const strokePathCache = new WeakMap<StrokeElement, { ptsLen: number; path: Path2D }>();
+const strokePathCache = new WeakMap<
+  StrokeElement,
+  { ptsLen: number; path: Path2D; shadePath?: Path2D; avgTilt: number }
+>();
+const graphitePatternCache = new Map<string, CanvasPattern>();
 let dotPatternLight: CanvasPattern | null = null;
 let dotPatternDark: CanvasPattern | null = null;
+
+function createSeededRand(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function getGraphitePattern(
+  ctx: CanvasRenderingContext2D,
+  color: string,
+  variant: 'core' | 'shade'
+): CanvasPattern | null {
+  const key = `${variant}:${color}`;
+  const existing = graphitePatternCache.get(key);
+  if (existing) return existing;
+
+  const tileSize = 96;
+  const tile = createEl('canvas');
+  tile.width = tileSize;
+  tile.height = tileSize;
+  const tctx = tile.getContext('2d');
+  if (!tctx) return null;
+
+  // Deterministic paper-tooth + graphite speckle texture (Samsung Notes pencil feel)
+  const rand = createSeededRand(variant === 'core' ? 0x51a7c3d1 : 0x9b3e7219);
+  const grainGrid = 48;
+  const paperTooth = new Float32Array(grainGrid * grainGrid);
+  for (let i = 0; i < paperTooth.length; i++) {
+    paperTooth[i] = rand();
+  }
+
+  tctx.fillStyle = color;
+  const step = variant === 'core' ? 1 : 1.5;
+  for (let y = 0; y < tileSize; y += step) {
+    const gy = Math.floor((y / tileSize) * grainGrid) % grainGrid;
+    const gyNext = (gy + 1) % grainGrid;
+    for (let x = 0; x < tileSize; x += step) {
+      const gx = Math.floor((x / tileSize) * grainGrid) % grainGrid;
+      const gxNext = (gx + 1) % grainGrid;
+      // Soft bilinear paper fiber tooth combined with fine graphite grit
+      const tooth =
+        (paperTooth[gy * grainGrid + gx] +
+          paperTooth[gy * grainGrid + gxNext] +
+          paperTooth[gyNext * grainGrid + gx]) /
+        3;
+      const grit = rand();
+      const score = tooth * 0.52 + grit * 0.48;
+
+      if (variant === 'core') {
+        if (score > 0.3) {
+          tctx.globalAlpha = Math.min(0.96, (score - 0.24) * 1.28);
+          tctx.fillRect(x, y, 1.15, 1.15);
+        }
+      } else {
+        if (score > 0.46) {
+          tctx.globalAlpha = Math.min(0.68, (score - 0.42) * 1.15);
+          const dot = score > 0.72 ? 1.8 : 1.25;
+          tctx.fillRect(x, y, dot, dot);
+        }
+      }
+    }
+  }
+
+  const pattern = ctx.createPattern(tile, 'repeat');
+  if (pattern) {
+    if (graphitePatternCache.size > 48) {
+      graphitePatternCache.clear();
+    }
+    graphitePatternCache.set(key, pattern);
+  }
+  return pattern;
+}
+
+function computeAverageTilt(points: StrokeElement['points']): number {
+  if (points.length === 0) return 0;
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < points.length; i++) {
+    const t = points[i][3];
+    if (typeof t === 'number' && t > 0) {
+      sum += t;
+      count++;
+    }
+  }
+  return count > 0 ? Math.min(1, sum / count) : 0;
+}
 
 function drawStroke(
   ctx: CanvasRenderingContext2D,
@@ -65,26 +163,65 @@ function drawStroke(
 ): void {
   if (el.points.length === 0) return;
 
-  let path: Path2D;
-  const cached = strokePathCache.get(el);
-  if (cached && cached.ptsLen === el.points.length) {
-    path = cached.path;
-  } else {
+  let entry = strokePathCache.get(el);
+  if (!entry || entry.ptsLen !== el.points.length) {
     const opts = getStrokeOptionsForPen(el.penType, el.size, el.simulatePressure);
-    const outline = getStroke(el.points, { ...opts, last: true });
+    const avgTilt = el.penType === 'pencil' ? computeAverageTilt(el.points) : 0;
+    const effectiveOpts =
+      el.penType === 'pencil' && avgTilt > 0.15
+        ? { ...opts, size: opts.size! * (1 + avgTilt * 0.95) }
+        : opts;
+    const outline = getStroke(el.points, { ...effectiveOpts, last: true });
     const pathStr = getSvgPathFromStroke(outline);
     if (!pathStr) return;
-    path = new Path2D(pathStr);
-    strokePathCache.set(el, { ptsLen: el.points.length, path });
+    const path = new Path2D(pathStr);
+
+    let shadePath: Path2D | undefined;
+    if (el.penType === 'pencil') {
+      const shadeWidth = Math.max(el.size * 1.45, (effectiveOpts.size || el.size) * (1.28 + avgTilt * 0.85));
+      const shadeOutline = getStroke(el.points, {
+        ...effectiveOpts,
+        size: shadeWidth,
+        thinning: Math.min(0.65, (effectiveOpts.thinning || 0.5) + 0.08),
+        last: true,
+      });
+      const shadeStr = getSvgPathFromStroke(shadeOutline);
+      if (shadeStr) {
+        shadePath = new Path2D(shadeStr);
+      }
+    }
+
+    entry = { ptsLen: el.points.length, path, shadePath, avgTilt };
+    strokePathCache.set(el, entry);
   }
 
+  const resolvedColor = adaptColorForDarkPreview(el.color, darkPreview);
   ctx.save();
+  if (el.penType === 'pencil') {
+    const shadePattern = getGraphitePattern(ctx, resolvedColor, 'shade');
+    const corePattern = getGraphitePattern(ctx, resolvedColor, 'core');
+
+    // Soft grainy graphite shading halo (widens naturally when S-Pen is tilted)
+    if (entry.shadePath) {
+      ctx.globalAlpha = el.opacity * (0.44 + entry.avgTilt * 0.2);
+      ctx.fillStyle = shadePattern || resolvedColor;
+      ctx.fill(entry.shadePath);
+    }
+
+    // Crisp textured graphite lead core
+    ctx.globalAlpha = el.opacity * (entry.avgTilt > 0.55 ? 0.72 : 0.88);
+    ctx.fillStyle = corePattern || resolvedColor;
+    ctx.fill(entry.path);
+    ctx.restore();
+    return;
+  }
+
   ctx.globalAlpha = el.opacity;
   if (el.penType === 'highlighter') {
     ctx.globalCompositeOperation = darkPreview ? 'screen' : 'multiply';
   }
-  ctx.fillStyle = adaptColorForDarkPreview(el.color, darkPreview);
-  ctx.fill(path);
+  ctx.fillStyle = resolvedColor;
+  ctx.fill(entry.path);
   ctx.restore();
 }
 
@@ -167,20 +304,6 @@ function drawBadge(ctx: CanvasRenderingContext2D, el: BadgeElement): void {
   ctx.restore();
 }
 
-function resolveCanvasFontFamily(family?: TextFontFamily): string {
-  switch (family) {
-    case 'serif':
-      return 'Georgia, "Times New Roman", serif';
-    case 'mono':
-      return 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    case 'handwriting':
-      return '"Comic Sans MS", "Segoe Print", "Bradley Hand", cursive, sans-serif';
-    case 'sans':
-    default:
-      return '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  }
-}
-
 function drawText(
   ctx: CanvasRenderingContext2D,
   el: TextElement,
@@ -192,21 +315,23 @@ function drawText(
   const fontStyle = el.fontStyle === 'italic' ? 'italic' : 'normal';
   const fontFamily = resolveCanvasFontFamily(el.fontFamily);
   const boxStyle = el.boxStyle || (el.bgColor ? 'pill' : 'none');
-  const padX = boxStyle === 'sticky' || boxStyle === 'callout' ? 12 : 8;
-  const padY = boxStyle === 'sticky' || boxStyle === 'callout' ? 10 : 5;
+  const geom = getTextBoxGeometry(el);
+  const maxWidth = geom.textWidth;
 
   ctx.save();
+  if (geom.rotation) {
+    ctx.translate(geom.cx, geom.cy);
+    ctx.rotate(geom.rotation);
+    ctx.translate(-geom.cx, -geom.cy);
+  }
+
   ctx.font = `${fontStyle} ${fontWeight} ${el.fontSize}px ${fontFamily}`;
-  const maxWidth = Math.max(
-    12,
-    ...lines.map((line) => ctx.measureText(line || ' ').width)
-  );
 
   if (boxStyle !== 'none') {
-    const boxW = maxWidth + padX * 2;
-    const boxH = lines.length * lineHeight + padY * 2;
-    const bx = el.x - padX;
-    const by = el.y - padY;
+    const bx = geom.minX;
+    const by = geom.minY;
+    const boxW = geom.width;
+    const boxH = geom.height;
     const radius = boxStyle === 'sticky' ? 4 : boxStyle === 'callout' ? 8 : 6;
 
     ctx.beginPath();
@@ -480,6 +605,9 @@ export function renderDocumentToCanvas(
     : doc.elements;
 
   for (const el of allElements) {
+    if (options.editingElementId && el.id === options.editingElementId) {
+      continue;
+    }
     switch (el.type) {
       case 'redact':
         drawRedact(ctx, el, doc, baseImage);
@@ -522,6 +650,62 @@ export function renderDocumentToCanvas(
         ctx.arc(ex, ey, r, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+      }
+    } else if (selectedEls.length === 1 && selectedEls[0].type === 'text') {
+      const t = selectedEls[0];
+      const geom = getTextBoxGeometry(t);
+      const pad = 6 * invScale;
+      const stemLen = 24 * invScale;
+      const handleSize = 10 * invScale;
+      const bx = geom.minX - pad;
+      const by = geom.minY - pad;
+      const bw = geom.width + pad * 2;
+      const bh = geom.height + pad * 2;
+
+      const corners: [number, number][] = [
+        rotatePoint(bx, by, geom.cx, geom.cy, geom.rotation),
+        rotatePoint(bx + bw, by, geom.cx, geom.cy, geom.rotation),
+        rotatePoint(bx + bw, by + bh, geom.cx, geom.cy, geom.rotation),
+        rotatePoint(bx, by + bh, geom.cx, geom.cy, geom.rotation),
+      ];
+      const topMid = rotatePoint(geom.cx, by, geom.cx, geom.cy, geom.rotation);
+      const rotPos = getTextRotateHandlePos(geom, pad, stemLen);
+
+      // Dashed rotated selection frame
+      ctx.strokeStyle = '#6366f1';
+      ctx.lineWidth = 1.5 * invScale;
+      ctx.setLineDash([5 * invScale, 4 * invScale]);
+      ctx.beginPath();
+      ctx.moveTo(corners[0][0], corners[0][1]);
+      for (let i = 1; i < corners.length; i++) {
+        ctx.lineTo(corners[i][0], corners[i][1]);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Rotation stem + circular knob
+      ctx.beginPath();
+      ctx.moveTo(topMid[0], topMid[1]);
+      ctx.lineTo(rotPos[0], rotPos[1]);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#6366f1';
+      ctx.lineWidth = 2 * invScale;
+      ctx.beginPath();
+      ctx.arc(rotPos[0], rotPos[1], 6.5 * invScale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // 4 rotated corner resize handles
+      for (const [cx, cy] of corners) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        if (geom.rotation) ctx.rotate(geom.rotation);
+        ctx.fillRect(-handleSize / 2, -handleSize / 2, handleSize, handleSize);
+        ctx.strokeRect(-handleSize / 2, -handleSize / 2, handleSize, handleSize);
+        ctx.restore();
       }
     } else {
       const bounds = getSelectionBounds(selectedEls);

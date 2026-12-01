@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   eraseStrokePartially,
+  getElementBounds,
+  getTextBoxGeometry,
+  hitTestElement,
   recolorElement,
   scaleElement,
   selectElementsInLasso,
@@ -13,6 +16,7 @@ import {
   DEFAULT_TOOLBAR_ITEMS,
   PointTuple,
   StrokeElement,
+  TextElement,
   normalizeToolbarItems,
 } from '../src/types';
 
@@ -159,5 +163,50 @@ describe('geometry & history', () => {
     expect(normalized[1]).toEqual({ id: 'pen', visible: false });
     expect(normalized.some((i) => (i.id as string) === 'badge')).toBe(false);
     expect(normalized).toHaveLength(DEFAULT_TOOLBAR_ITEMS.length);
+  });
+
+  it('computes rotated text bounds and inverse-rotated hit testing accurately', () => {
+    const textEl: TextElement = {
+      id: 'txt-rot',
+      type: 'text',
+      x: 200,
+      y: 200,
+      text: 'Rotated Label',
+      color: '#111827',
+      fontSize: 30,
+      rotation: Math.PI / 2, // 90 deg
+    };
+    const geom = getTextBoxGeometry(textEl);
+    const bounds = getElementBounds(textEl);
+    // When rotated 90°, vertical span should be roughly the unrotated width
+    expect(bounds.maxY - bounds.minY).toBeCloseTo(geom.width, 1);
+    expect(bounds.maxX - bounds.minX).toBeCloseTo(geom.height, 1);
+
+    // Center point must always hit
+    expect(hitTestElement(textEl, geom.cx, geom.cy, 4)).toBe(true);
+    // A point far to the right of the unrotated box is now outside the 90°-rotated box
+    expect(hitTestElement(textEl, geom.cx + geom.width * 0.45, geom.cy, 2)).toBe(false);
+    // A point below center along the rotated axis must hit
+    expect(hitTestElement(textEl, geom.cx, geom.cy + geom.width * 0.4, 2)).toBe(true);
+  });
+
+  it('preserves optional pencil tilt on translate and scale', () => {
+    const pencilStroke: StrokeElement = {
+      id: 'st-pencil',
+      type: 'stroke',
+      penType: 'pencil',
+      color: '#111827',
+      size: 4,
+      opacity: 1,
+      simulatePressure: false,
+      points: [
+        [10, 20, 0.6, 0.75],
+        [40, 20, 0.7, 0.8],
+      ],
+    };
+    const moved = translateElement(pencilStroke, 5, 10) as StrokeElement;
+    expect(moved.points[0]).toEqual([15, 30, 0.6, 0.75]);
+    const scaled = scaleElement(moved, 15, 30, 2, 2) as StrokeElement;
+    expect(scaled.points[1]).toEqual([75, 30, 0.7, 0.8]);
   });
 });

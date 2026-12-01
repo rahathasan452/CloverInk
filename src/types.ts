@@ -1,4 +1,6 @@
-export type PointTuple = [number, number, number]; // [x, y, pressure]
+export type PointTuple =
+  | [number, number, number]
+  | [number, number, number, number]; // [x, y, pressure, optional tilt 0..1]
 
 export type PenType = 'ink' | 'ballpoint' | 'pencil' | 'highlighter';
 
@@ -203,6 +205,7 @@ export interface TextElement {
   text: string;
   color: string;
   fontSize: number;
+  rotation?: number; // radians, around text box center
   bgColor?: string;
   fontWeight?: 'normal' | 'bold';
   fontStyle?: 'normal' | 'italic';
