@@ -1,44 +1,15 @@
 # CloverInk
 
-**CloverInk** is a lightweight, stylus-first image annotation and handwritten note editor for **PC, tablet, and mobile**. Annotate screenshots or photos non-destructively (with editable strokes you can erase or adjust later), or write handwritten notes that embed cleanly as standard Markdown images.
+**CloverInk** is a fast, stylus-first **handwriting and image annotation** plugin for **PC, tablet, and mobile**. Sketch handwritten notes directly inside Markdown notes, annotate screenshots non-destructively (so you can erase or move strokes later), and keep every file standard, rename-safe, and uninstall-safe in your vault.
 
 ---
 
-## Features
+## Why CloverInk?
 
-### Stylus-First Ink & Paper
-- **Movable 1-Line Floating Toolbar & Editable Layout:** Stays on a single clean row (never wraps to 2 lines), drags anywhere on the canvas via its grip handle (double-click the handle to reset), collapses to a compact Zen toggle, lets you adjust **Toolbar icon size (`14–28 px`)** in **Settings → Editor**, and lets you reorder or choose which tools live on the 1-line bar vs. the **`...` More** menu in **Settings → Toolbar layout**.
-- **Smooth Vector Ink & Samsung Notes-Style Graphite Pencil:** Fountain ink, ballpoint, textured tilt-shading graphite **Pencil** (with realistic paper-grain texture that widens naturally when tilting your stylus), and multiply highlighter with 60–120Hz pen input, optional pressure/tilt sensitivity, and a live `px` pill on the toolbar (`S/M/L/XL` quick chips, exact `px` input, or slider).
-- **Customizable Canvas Pointer:** Choose your preferred hover/drawing pointer figure (**Circle ring**, **Filled dot**, **Pen nib**, **Crosshair (+)**, **Target reticle**, **Diamond tip**, or **System default cursor**) and adjust its size (`4–32 px`) under **Settings → Stylus and canvas**.
-- **4 Pinned Favorite Pen Slots:** Keep your go-to colors and nibs one tap away on the toolbar, and customize them anytime via **Update pinned preset slot**.
-- **Smart Auto-Stylus Palm Rejection:** Touch drawing works out of the box on phones and tablets. As soon as a stylus touches the canvas, CloverInk automatically enables **Stylus-only mode** in both inline notes and workspace tabs (fingers pan/scroll/zoom without leaving stray marks) — or toggle it anytime from the HUD or toolbar.
-- **Famous-App Ease-of-Use Tools:** **Draw & Hold** smart shape snap (lines, arrows, rectangles, ellipses), **ruler-straight highlighter auto-snap**, **Scribble-to-Erase** gesture over mistakes, **1-tap Copy Image to Clipboard**, and undoable **Clear canvas**.
-- **Paper Templates & Auto-Expanding Margins:** Choose Blank, Dot Grid, Square Grid, Lined, or Cornell Notes templates (optionally embedded in saved SVGs). Both handwritten pages and annotated images automatically expand when you write near or past any edge.
-- **Auto Dark & Light Mode Adaptation:** Handwritten SVG notes automatically stay readable when switching between Light and Dark themes.
-
-### Re-Editable Image Annotations
-- **Three Save Modes:**
-  - **Annotated Copy (Non-Destructive Default):** Keeps your original image untouched and creates an annotated `.png` copy with embedded editable strokes.
-  - **Smart Overwrite:** Backs up the clean original inside `.cloverink/originals/` and embeds editable strokes into the image so you can still erase, move, or **Restore original image** later.
-  - **Permanent Bake (Destructive):** Flattens all edits and redactions directly onto the image with zero metadata or backup — ideal for permanent redaction.
-- **Direct On-Canvas Text & Pasted Image Objects (Resize & Rotate):** Tap anywhere directly on an image or note in Text Mode to type right in place (no popup dialog box), style inline with a slim floating bar (`A−/A+`, **Bold**, *Italic*, **Sans / Serif / Mono / Hand (Caveat) / Pen Note (Kalam) / Neat Print / Script** bundled offline handwritten fonts, **No box / Pill / Sticky / Callout**, color), or **paste (`Ctrl+V`) / insert images right over your handwritten note or annotated image** via **Add / paste image**, then drag corners to **resize** or drag the top knob to **rotate** smoothly to any angle. Plus arrows, lines, rectangles, ellipses, blur / pixelate / solid redaction boxes, non-destructive crop, rotate ±90°, flip H/V, and expandable canvas margins.
-
-### Erasable & Direct Object Editing
-- **Dual Eraser & Scribble-to-Erase:** **Partial (split)** vector eraser cuts through strokes while leaving remaining segments editable, plus a **Whole stroke** eraser, smooth live eraser radius preview ring, and quick back-and-forth scribble erasing.
-- **Direct Editing & Lasso:** Tap any object to select and move it, drag line/arrow endpoints directly, resize or **rotate** any selected drawing, stroke, shape, or text from its selection box handles (corners to resize, top handle to rotate), double-tap text labels to edit them in place, or circle multiple strokes with the Lasso tool to move, resize, rotate, recolor, or duplicate.
-
-### Rename-Safe & Uninstall-Safe Inline Drawing
-- Draw directly inside your Markdown note over any embedded `![[...svg]]` or image using the **Draw** button or **Insert inline handwritten canvas** command. Click **Done** to save changes or **×** (Cancel) to close without saving.
-- Every inline canvas is backed by a standard Markdown image embed (`![[...svg]]`), so renaming files updates links automatically and disabling CloverInk still leaves every drawing visible as a normal image.
-
-### Built-In Offline OCR (Image & Handwriting) & Vault Search
-- **Built-in Offline OCR (Default, Zero API Setup):** Extracts both **printed text inside images** and **handwritten notes/annotations** locally on PC, tablet, and mobile after a one-time ~8 MB model download cached inside `.obsidian/plugins/cloverink/ocr/`. Supports single or combined languages (such as `eng`, `ben`, `deu`, `eng+fra`, `jpn`).
-- **Additional OCR Providers:** Also supports **Google Gemini Vision**, **OpenAI-compatible / OpenRouter / Local Ollama**, and zero-download **Manual** transcript mode.
-- **Direct Note Insertion or Hidden Index:** Click **Insert under image in note** to place recognized text directly beneath the image embed in your Markdown note with zero extra files, or save it inside a hidden `%% cloverink-ocr ... %%` comment for global search.
-
-### Tablet & Android Clipboard Image Paste
-- **Paste Clipboard Images & Screenshots Directly into Notes:** On Android tablets and phones (where standard clipboard pasting often fails or pastes text labels like `clip_capture...` when copying screenshots), CloverInk automatically detects raw image bytes, local clipboard URIs, and keyboard clipboard pastes from **Ctrl+V / Long-press Paste** or **Samsung Keyboard / Gboard clipboard history**, saves them cleanly to your vault attachments, and inserts the Markdown image embed.
-- **Quick Paste & Annotate Commands:** Run **Paste image from clipboard into note** (or long-press inside a note and choose **CloverInk: Paste image from clipboard**) or **Annotate image from clipboard**. When Android restricts silent clipboard access or sends a Samsung `clip_capture` stub, CloverInk opens a quick paste box ready for your keyboard clipboard bar or file picker.
+- **Write right inside your notes:** Draw inline over any embedded note/image or open a full-screen workspace tab or popup modal.
+- **Built for Stylus & Tablets (Android, iPad, Windows):** Automatic **Stylus-only palm rejection**, 60–120Hz pen input, pressure/tilt support, and touch gestures.
+- **Re-editable & Uninstall-safe:** Handwritten notes save as standard `.svg` images (`![[...svg]]`) and image annotations can keep strokes editable or restore originals later — even if you disable CloverInk, every drawing remains visible.
+- **100% Local & Offline Ready:** Includes bundled offline handwritten text fonts and an optional built-in offline OCR engine — zero mandatory cloud accounts.
 
 ---
 
@@ -46,52 +17,99 @@
 
 ### From Community Plugins (Recommended)
 1. Open **Settings → Community plugins → Browse**.
-2. Search for **CloverInk**, click **Install**, and then **Enable**.
+2. Search for **CloverInk**, click **Install**, and click **Enable**.
 
-### Manual Installation from Release Assets
+### Manual Installation
 1. Download `main.js`, `manifest.json`, and `styles.css` from the latest GitHub Release.
-2. Place them inside `<YourVault>/.obsidian/plugins/cloverink/`.
+2. Copy them into `<YourVault>/.obsidian/plugins/cloverink/`.
 3. Reload Obsidian and enable **CloverInk** under **Settings → Community plugins**.
 
 ---
 
-## Quick Start Guide
+## Quick Start
 
-1. **Create a Handwritten Note:** Click the **CloverInk** pen icon in the left ribbon, or run **CloverInk: New handwritten note** / **CloverInk: Insert inline handwritten canvas** from the Command Palette.
-2. **Annotate or Paste an Image:** Hover or tap any image in a note and click **Draw** (inline) or the **Expand** icon (workspace tab or modal), right-click an image in the File Explorer, or run **Paste image from clipboard into note** / **Annotate image from clipboard** on PC or Android tablet.
-3. **Choose How to Save an Annotated Image:** Click **Save** to use your default save mode, or click the arrow next to **Save** for **Annotated copy**, **Smart overwrite**, **Permanent bake**, or **Restore original image**.
-4. **Search Handwritten Notes (OCR):** Open **CloverInk** settings under **Handwriting OCR** to choose a provider (or stay in **Manual** offline mode), then click the **Recognize handwriting (OCR)** icon on the toolbar or run **Run handwriting OCR on active image or note**.
+| What you want to do | How to do it |
+| :--- | :--- |
+| **Create a full handwritten note** | Click the **CloverInk pen icon** in the ribbon, right-click inside a note → **CloverInk: Insert new handwritten note**, or run **New handwritten note** from the Command Palette. |
+| **Write inline inside a note** | Right-click inside a note (or on a `.md` file in File Explorer) → **CloverInk: Insert inline handwritten note**, or tap **Draw** on any existing image/drawing. Click **Done** to save or **×** to cancel. |
+| **Annotate any image** | Tap **Draw** (inline) or **Expand** (full tab/modal) on an embedded image, or right-click an image in File Explorer → **Annotate in CloverInk**. |
+| **Paste a screenshot on Android/PC** | Press `Ctrl/Cmd+V` or long-press Paste in a note or canvas, or run **CloverInk: Paste image from clipboard** / **Annotate image from clipboard**. |
+| **Run Handwriting / Image OCR** | Click **OCR** (`scan-text`) in the toolbar or `...` More menu, or run **Run handwriting OCR on active image or note**. |
+
+---
+
+## Features & Usage
+
+### 1. Pen, Graphite Pencil & Smart Ink Gestures
+- **4 Ink Styles:**
+  - **Fountain ink:** Pressure-sensitive tapered ink.
+  - **Ballpoint:** Clean, consistent note-taking pen.
+  - **Pencil:** Samsung Notes-style **textured paper-grain graphite** — tilting your stylus naturally widens into soft lead shading.
+  - **Highlighter:** Multiply-blend highlighter with **ruler-straight auto-snap** for crisp straight underlines.
+- **Quick Size & Favorites:** Tap the live `px` pill on the toolbar to pick **S / M / L / XL**, enter an exact pixel size, or update your **4 pinned favorite pen slots**.
+- **Handwriting Preserved Raw (`0` simplification):** Default simplification is `0`, keeping every raw stylus point so letters never shift or snap after lifting your pen.
+- **Smart Gestures:**
+  - **Draw & Hold:** Pause at the end of a rough line, arrow, rectangle, or ellipse (~0.4s) to snap it into a clean shape.
+  - **Scribble-to-Erase:** Quickly scribble back and forth over strokes to erase them without switching tools.
+- **Custom Hover Pointer:** Choose **Filled dot** (default), **Circle ring**, **Pen nib**, **Crosshair (+)**, **Target reticle**, **Diamond tip**, or **System default cursor** (`4–32 px`) under **Settings → Stylus and canvas**.
+
+### 2. Movable 1-Line Toolbar & Clean HUD
+- **Always 1 Line:** Extra tools live cleanly inside the **`...` More** menu so the toolbar never wraps into clutter.
+- **Drag & Zen Collapse:** Drag the grip handle to move the floating toolbar anywhere (double-click the handle to reset), or collapse it to a compact toggle.
+- **Customizable Layout & Icon Size:** Reorder or pin/unpin any tool in **Settings → Toolbar layout**, and adjust button sizes (`14–28 px`) in **Settings → Editor**.
+
+### 3. Direct Text, Inserted Images & Object Editing
+All tools work across **inline canvases, handwritten notes, and image annotations**:
+- **Direct On-Canvas Text:** Tap anywhere in **Text** mode to type straight onto your image or note (no popup box). Use the slim floating pill to adjust size (`A−` / `A+`), **Bold**, *Italic*, box style (**No box / Pill / Sticky / Callout**), color, and font:
+  - **Bundled Offline Handwritten Fonts:** **Hand (Caveat)**, **Pen Note (Kalam)**, **Neat Print (Patrick Hand)**, and **Script (Dancing Script)** (plus Sans, Serif, and Mono) — work offline on Android, Windows, macOS, and iOS.
+- **Paste or Insert Images Over Any Canvas:** Press `Ctrl/Cmd+V` while editing a handwritten note or image — or open **`...` More → Add / paste image** — to place another image or screenshot right on top, then draw over it.
+- **Move, Resize, Rotate & Lasso:**
+  - Tap any stroke, shape, text, or inserted image to select it (or circle multiple items with **Lasso**).
+  - Drag **corners** to resize, drag the **top circular handle** to rotate smoothly (with magnetic `0° / 45° / 90°` snaps and `0°` reset), drag **line/arrow endpoints**, or **Duplicate / Recolor / Delete**.
+- **Dual Eraser:** **Partial (split)** eraser slices cleanly through ink strokes while keeping remaining parts editable; **Whole stroke** removes entire strokes at once.
+
+### 4. Paper Templates, Margins, Crop & Redact
+- **Paper Templates:** Blank, **Dot Grid** (zoom-crisp at every magnification), **Square Grid**, **Lined**, and **Cornell Notes**. Tick **Include template in saved SVG** (in the Template menu or **Settings**) to bake guides into saved SVGs.
+- **Auto-Expanding Pages & Margins:** Writing near an edge automatically expands handwritten pages and image margins. You can also adjust exact **Margins**, **Rotate ±90°**, **Flip H/V**, or **Crop** anytime.
+- **Redact Tool:** Cover sensitive info with **Pixelate**, **Blur**, or **Solid** boxes.
+- **Theme-Adaptive Notes:** Handwritten `.svg` notes automatically adapt dark/light ink polarity when switching Obsidian themes.
+
+### 5. Saving Images Safely (3 Modes)
+Click **Save** for your default mode, or open **Save options** (chevron next to Save) anytime:
+1. **Annotated Copy (Default, Non-Destructive):** Keeps the original image untouched and creates an editable `-annotated.png` copy.
+2. **Smart Overwrite:** Backs up the clean original inside `.cloverink/originals/` and embeds editable CloverInk strokes so you can still erase strokes or **Restore original image** later.
+3. **Permanent Bake (Destructive):** Flattens all drawings and redactions directly onto the image with zero metadata or backup — ideal before sharing redacted images.
+
+### 6. Built-In Offline OCR & Search
+- **Zero-Setup Offline OCR (Default):** Recognizes both **printed text inside images** and **handwritten notes** locally after a one-time ~8 MB download cached inside `.obsidian/plugins/cloverink/ocr/`. Supports combined language codes like `eng`, `ben`, `deu`, `eng+fra`, or `jpn`.
+- **Cloud & Local AI Options:** Also supports **Google Gemini Vision**, **OpenAI-compatible / OpenRouter / Local Ollama**, or zero-download **Manual** transcript mode.
+- **Insert or Index Cleanly:** Click **Insert under image in note** to place plain text right below the embed, or save a hidden `%% cloverink-ocr ... %%` comment for global vault search without visual clutter.
+
+### 7. Tablet & Android Clipboard Image Paste
+- **Direct Screenshot & Clipboard Pasting:** On Android tablets and phones (including Samsung One UI `clip_capture` screenshots, browser copies, and Samsung Keyboard / Gboard clipboard history), CloverInk intercepts image pastes, saves them to your vault attachments, and inserts the Markdown embed.
+- **Quick Paste Modal:** If Android restricts background clipboard reading, run **Paste image from clipboard into note** (or long-press inside a note → **CloverInk: Paste image from clipboard**) to paste from your keyboard clipboard bar or file picker in one tap.
 
 ---
 
 ## Touch Gestures & Shortcuts
 
-- **Touch / S-Pen & Stylus gestures:**
-  - **2-finger tap:** Undo
-  - **3-finger tap:** Redo
-  - **2-finger pinch / drag:** Zoom and pan
-  - **1-finger drag (in Stylus-only mode):** Pan full canvas (or scroll Markdown note in inline mode)
-  - **Double-click toolbar grip handle:** Reset floating toolbar position
-
-### Keyboard Shortcuts
-- `Ctrl/Cmd + Z`: Undo
-- `Ctrl/Cmd + Shift + Z` or `Ctrl/Cmd + Y`: Redo
-- `Ctrl/Cmd + S`: Save
-- `P` / `H` / `E` / `L`: Pen / Highlighter / Eraser / Select & Lasso
-- `T` / `C`: Text / Crop (images)
-- `0` / `+` / `-`: Fit to view / Zoom in / Zoom out
-- `Space + Drag` or Middle-Mouse: Pan canvas
-- `Ctrl/Cmd + Scroll Wheel`: Zoom to cursor
-- `Delete` / `Backspace`: Delete selected items
-- `Escape`: Clear selection or close popover
+| Action | Gesture / Shortcut |
+| :--- | :--- |
+| **Undo / Redo** | **2-finger tap** / **3-finger tap** (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` / `Ctrl/Cmd+Y`) |
+| **Zoom & Pan (Touch)** | **2-finger pinch / drag**; **1-finger drag** in Stylus-only mode |
+| **Pan / Zoom (Desktop)** | `Space + Drag` or **Middle-mouse**, `Ctrl/Cmd + Scroll` |
+| **Tools** | `P` Pen · `H` Highlighter · `E` Eraser · `L` Lasso · `T` Text · `C` Crop |
+| **Paste Image onto Canvas** | `Ctrl/Cmd + V` (while canvas is active) |
+| **View & Save** | `0` Fit to view · `+` / `-` Zoom · `Ctrl/Cmd + S` Save |
+| **Selection & Reset** | `Delete` / `Backspace` Delete · `Escape` Clear selection / close menu |
 
 ---
 
-## Network Use and Privacy Disclosure
+## Network Use and Privacy
 
-CloverInk stores all drawings and notes **100% locally inside your vault**. No drawing or image leaves your device unless you explicitly run **Handwriting OCR** with a cloud provider (or opt in to **Automatically run OCR on save**):
+CloverInk keeps all drawings, images, and notes **100% locally inside your vault**. Nothing leaves your device unless you trigger **OCR** (or enable **Automatically run OCR on save**):
 
-- **Built-in Offline OCR (Default):** On your first offline OCR run (or when clicking **Download model** in settings), CloverInk downloads the open-source Tesseract WASM engine and worker (~4 MB from `https://cdn.jsdelivr.net`) plus your selected language model (~4 MB per language from `https://tessdata.projectnaptha.com`) and caches them inside Obsidian's plugin folder (`.obsidian/plugins/cloverink/ocr/`). All image recognition then runs **100% offline on your device** — your notes and images are never uploaded to any server.
-- **Google Gemini Vision:** Sends a rendered PNG of the active canvas to `https://generativelanguage.googleapis.com` using the API key you enter in settings.
-- **OpenAI-compatible / OpenRouter / Local Ollama:** Sends a rendered PNG to the endpoint URL you configure (point to `http://localhost:11434/v1/chat/completions` with a local vision model for local OCR).
-- **Manual mode:** Makes zero network requests; transcripts are typed or pasted locally and stored only in your vault files.
+- **Built-in Offline OCR (Default):** Downloads the open-source Tesseract WASM engine (~4 MB from `https://cdn.jsdelivr.net`) and your chosen language data (~4 MB from `https://tessdata.projectnaptha.com`) once into `.obsidian/plugins/cloverink/ocr/`. After caching, recognition runs **100% offline**.
+- **Google Gemini Vision:** Sends a rendered PNG of the active canvas to `https://generativelanguage.googleapis.com` using your configured API key.
+- **OpenAI-compatible / Ollama / OpenRouter:** Sends a rendered PNG only to the endpoint URL you enter (for local AI, use `http://localhost:11434/v1/chat/completions`).
+- **Manual mode:** Makes zero network requests.
