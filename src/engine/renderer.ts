@@ -4,6 +4,7 @@ import {
   CloverElement,
   CloverInkDocument,
   CropRect,
+  ImageElement,
   PaperTemplate,
   RedactElement,
   ShapeElement,
@@ -29,6 +30,7 @@ export interface RenderOverlayOptions {
   darkModePreview?: boolean;
   showPaperGrid?: boolean;
   viewportScale?: number;
+  onAssetReady?: () => void;
 }
 
 export function getDocumentCanvasSize(doc: CloverInkDocument): {
@@ -63,6 +65,51 @@ const strokePathCache = new WeakMap<
 >();
 const graphitePatternCache = new Map<string, CanvasPattern>();
 const dotPatternCache = new Map<string, CanvasPattern>();
+const embeddedImageCache = new Map<string, HTMLImageElement>();
+
+function getOrLoadEmbeddedImage(
+  dataUrl: string,
+  onAssetReady?: () => void
+): HTMLImageElement | null {
+  if (!dataUrl) return null;
+  let img = embeddedImageCache.get(dataUrl);
+  if (!img && typeof createEl === 'function') {
+    img = createEl('img');
+    img.addEventListener(
+      'load',
+      () => {
+        onAssetReady?.();
+      },
+      { once: true }
+    );
+    img.src = dataUrl;
+    if (embeddedImageCache.size > 60) {
+      embeddedImageCache.clear();
+    }
+    embeddedImageCache.set(dataUrl, img);
+  }
+  return img || null;
+}
+
+function drawEmbeddedImage(
+  ctx: CanvasRenderingContext2D,
+  el: ImageElement,
+  onAssetReady?: () => void
+): void {
+  const img = getOrLoadEmbeddedImage(el.dataUrl, onAssetReady);
+  if (!img || !img.complete || (img.naturalWidth || img.width) <= 0) return;
+
+  ctx.save();
+  if (el.rotation) {
+    const cx = el.x + el.width / 2;
+    const cy = el.y + el.height / 2;
+    ctx.translate(cx, cy);
+    ctx.rotate(el.rotation);
+    ctx.translate(-cx, -cy);
+  }
+  ctx.drawImage(img, el.x, el.y, el.width, el.height);
+  ctx.restore();
+}
 
 function createSeededRand(seed: number): () => number {
   let s = seed >>> 0;
@@ -628,6 +675,9 @@ export function renderDocumentToCanvas(
       continue;
     }
     switch (el.type) {
+      case 'image':
+        drawEmbeddedImage(ctx, el, options.onAssetReady);
+        break;
       case 'redact':
         drawRedact(ctx, el, doc, baseImage);
         break;

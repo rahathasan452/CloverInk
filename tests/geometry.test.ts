@@ -17,6 +17,7 @@ import { HistoryManager } from '../src/engine/history';
 import {
   DEFAULT_SETTINGS,
   DEFAULT_TOOLBAR_ITEMS,
+  ImageElement,
   PointTuple,
   StrokeElement,
   TextElement,
@@ -269,5 +270,37 @@ describe('geometry & history', () => {
     // Center edge point at top of rotated rect (150, 150) hits when rotated 90°, wouldn't when upright
     expect(hitTestElement(rectShape, 150, 150, 4)).toBe(true);
     expect(hitTestElement(rectShape, 100, 200, 2)).toBe(false);
+  });
+
+  it('supports translating, scaling, rotating, and hit-testing embedded ImageElement objects', () => {
+    const imgEl: ImageElement = {
+      id: 'img-1',
+      type: 'image',
+      x: 100,
+      y: 100,
+      width: 200,
+      height: 100,
+      dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      rotation: 0,
+    };
+
+    const frame = getSelectionFrameGeometry([imgEl], 1);
+    expect(frame).not.toBeNull();
+    expect(frame!.cx).toBe(200);
+    expect(frame!.cy).toBe(150);
+
+    const moved = translateElement(imgEl, 20, -10) as ImageElement;
+    expect(moved.x).toBe(120);
+    expect(moved.y).toBe(90);
+
+    const scaled = scaleElement(imgEl, 200, 150, 1.5, 1.5) as ImageElement;
+    expect(scaled.width).toBe(300);
+    expect(scaled.height).toBe(150);
+
+    // Rotate 90° around center (200, 150): width 200 x height 100 becomes tall vertical 100 x 200 footprint
+    const rotated = rotateElement(imgEl, 200, 150, Math.PI / 2) as ImageElement;
+    expect(rotated.rotation).toBeCloseTo(Math.PI / 2, 5);
+    expect(hitTestElement(rotated, 200, 240, 2)).toBe(true);
+    expect(hitTestElement(rotated, 290, 150, 2)).toBe(false);
   });
 });

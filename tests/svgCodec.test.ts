@@ -215,4 +215,26 @@ describe('svgCodec', () => {
     expect(svg).toContain('viewBox="100 150 420 280"');
     expect(svg).toContain('width="420" height="280"');
   });
+
+  it('exports default paperTemplate when exportTemplate is checked even if paperTemplate was omitted, and serializes ImageElement objects', () => {
+    const doc = createEmptyDocument('note', 800, 600, true);
+    delete doc.paperTemplate;
+    doc.exportTemplate = true;
+    doc.elements.push({
+      id: 'img-obj-1',
+      type: 'image',
+      x: 100,
+      y: 120,
+      width: 240,
+      height: 160,
+      dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      rotation: Math.PI / 4,
+    });
+
+    const svg = serializeDocumentToSvg(doc);
+    expect(svg).toContain('class="cloverink-template"');
+    expect(svg).toContain('<circle ');
+    expect(svg).toContain('<image x="100" y="120" width="240" height="160"');
+    expect(svg).toContain('transform="rotate(45.00 220.0 200.0)"');
+  });
 });

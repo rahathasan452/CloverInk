@@ -482,3 +482,53 @@ export async function readImageFromSystemClipboard(): Promise<ClipboardImageData
 
   return null;
 }
+
+/**
+ * Decodes an image buffer into natural dimensions and returns a self-contained
+ * data URL (downscaled to maxDimension if huge so saved SVG/PNG files stay snappy).
+ */
+export async function prepareEmbeddedImagePayload(
+  buffer: ArrayBuffer,
+  mimeType: string,
+  maxDimension = 1600
+): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  if (typeof window === 'undefined' || typeof createEl !== 'function') return null;
+
+  const blob = new Blob([buffer], { type: mimeType || 'image/png' });
+  const objUrl = URL.createObjectURL(blob);
+  try {
+    const img = createEl('img');
+    img.src = objUrl;
+    if (!img.complete) {
+      await new Promise<void>((resolve) => {
+        const done = () => resolve();
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+        window.setTimeout(done, 2500);
+      });
+    }
+    const natW = img.naturalWidth || img.width;
+    const natH = img.naturalHeight || img.height;
+    if (natW <= 0 || natH <= 0) return null;
+
+    const maxSide = Math.max(natW, natH);
+    const ratio = maxSide > maxDimension ? maxDimension / maxSide : 1;
+    const outW = Math.max(1, Math.round(natW * ratio));
+    const outH = Math.max(1, Math.round(natH * ratio));
+
+    const canvas = createEl('canvas');
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, outW, outH);
+
+    return {
+      dataUrl: canvas.toDataURL('image/png'),
+      width: outW,
+      height: outH,
+    };
+  } finally {
+    URL.revokeObjectURL(objUrl);
+  }
+}

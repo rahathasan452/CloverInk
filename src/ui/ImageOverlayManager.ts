@@ -312,6 +312,26 @@ export class ImageOverlayManager {
 
   invalidateCache(path: string): void {
     this.svgAdaptCache.delete(path);
+    const file = this.app.vault.getFileByPath(path);
+    if (!file || !SUPPORTED_EXTS.has(file.extension.toLowerCase())) return;
+
+    const activePath = this.app.workspace.getActiveFile()?.path || '';
+    const embeds = document.querySelectorAll('.image-embed');
+    for (const embedEl of Array.from(embeds)) {
+      if (!embedEl.instanceOf(HTMLElement)) continue;
+      if (this.activeInline.has(embedEl)) continue;
+      const srcAttr = embedEl.getAttribute('src') || '';
+      const imgEl = embedEl.querySelector('img');
+      const resolved =
+        this.resolveImageFile(srcAttr, activePath) ||
+        (imgEl ? this.resolveImageFile(imgEl.getAttribute('alt') || '', activePath) : null);
+      if (resolved && resolved.path === file.path && imgEl) {
+        const resPath = this.app.vault.getResourcePath(file);
+        const sep = resPath.includes('?') ? '&' : '?';
+        imgEl.src = `${resPath}${sep}clover=${Date.now()}`;
+        void this.applyAdaptiveSvgClass(imgEl, file);
+      }
+    }
   }
 
   refreshActiveEditors(): void {

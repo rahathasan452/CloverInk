@@ -28,6 +28,14 @@ import {
 } from '../engine/renderer';
 import { isScribbleEraseGesture, recognizeSmartShape } from '../engine/shapeRecognition';
 import { isOcrConfigured, runOcrOnBase64Png } from '../ocr/ocrService';
+import {
+  extractImageFromSnapshot,
+  hasPotentialClipboardImage,
+  isSamsungClipCaptureStub,
+  prepareEmbeddedImagePayload,
+  readImageFromSystemClipboard,
+  snapshotDataTransfer,
+} from '../storage/clipboardImage';
 import { VaultStorageService } from '../storage/vaultStorage';
 import {
   CloverElement,
@@ -35,6 +43,7 @@ import {
   CloverInkSettings,
   CropRect,
   EraserMode,
+  ImageElement,
   Margins,
   PaperTemplate,
   PenPreset,
@@ -52,6 +61,7 @@ import {
   generateId,
   normalizeToolbarItems,
 } from '../types';
+import { ClipboardPasteModal } from './ClipboardPasteModal';
 import { OcrResultModal } from './OcrResultModal';
 import { SaveDialogModal } from './SaveDialogModal';
 
@@ -188,6 +198,13 @@ export class CloverCanvasEditor {
     fontSize: number;
     x: number;
     y: number;
+  } | null = null;
+  private scaleBoxOrigin: {
+    cx: number;
+    cy: number;
+    startDist: number;
+    origWidth: number;
+    origHeight: number;
   } | null = null;
 
   // Draw & Hold shape snap
@@ -850,6 +867,17 @@ export class CloverCanvasEditor {
           );
           break;
         }
+        case 'image': {
+          this.createToolBtn(
+            ensureMainGroup(),
+            'image-plus',
+            'Insert or paste image object',
+            (btn) => {
+              this.togglePopover('image', btn, (el) => this.renderInsertImagePopover(el));
+            }
+          );
+          break;
+        }
         case 'shapes': {
           this.createToolBtn(
             ensureMainGroup(),
@@ -1192,6 +1220,16 @@ export class CloverCanvasEditor {
     bar.empty();
 
     const singleText = this.getSingleSelectedText();
+    const onlySelected =
+      this.selectedIds.size === 1
+        ? this.doc.elements.find((el) => this.selectedIds.has(el.id))
+        : null;
+    const isOnlyImages =
+      this.selectedIds.size > 0 &&
+      this.doc.elements
+        .filter((el) => this.selectedIds.has(el.id))
+        .every((el) => el.type === 'image');
+
     if (singleText) {
       const editBtn = bar.createEl('button', { text: 'Edit text', cls: 'cloverink-mini-btn mod-cta' });
       editBtn.addEventListener('click', () => {
@@ -1200,47 +1238,42 @@ export class CloverCanvasEditor {
           this.openInlineTextInput(current.x, current.y, current);
         }
       });
-
-      const existing = this.doc.elements.find((el) => el.id === this.selectedIds.values().next().value);
-      if (existing && (existing.type === 'text' || existing.type === 'shape') && existing.rotation && Math.abs(existing.rotation) > 0.01) {
-        const resetRotBtn = bar.createEl('button', { text: '0°', cls: 'cloverink-mini-btn' });
-        resetRotBtn.addEventListener('click', () => {
-          this.commitDocumentChange({
-            ...this.doc,
-            elements: this.doc.elements.map((el) =>
-              el.id === existing.id && (el.type === 'text' || el.type === 'shape')
-                ? { ...el, rotation: 0 }
-                : el
-            ),
-          });
-          this.updateSelectionBar();
-        });
-      }
-    } else if (this.selectedIds.size === 1) {
-      const only = this.doc.elements.find((el) => this.selectedIds.has(el.id));
-      if (only && only.type === 'shape' && only.rotation && Math.abs(only.rotation) > 0.01) {
-        const resetRotBtn = bar.createEl('button', { text: '0°', cls: 'cloverink-mini-btn' });
-        resetRotBtn.addEventListener('click', () => {
-          this.commitDocumentChange({
-            ...this.doc,
-            elements: this.doc.elements.map((el) =>
-              el.id === only.id && el.type === 'shape' ? { ...el, rotation: 0 } : el
-            ),
-          });
-          this.updateSelectionBar();
-        });
-      }
     }
 
-    const colorInput = bar.createEl('input', {
-      type: 'color',
-      value: singleText ? singleText.color : this.color,
-      cls: 'cloverink-inline-color',
-      attr: { 'aria-label': 'Recolor selected' },
-    });
-    colorInput.addEventListener('change', () => {
-      this.recolorSelected(colorInput.value);
-    });
+    if (
+      onlySelected &&
+      (onlySelected.type === 'text' ||
+        onlySelected.type === 'shape' ||
+        onlySelected.type === 'image') &&
+      onlySelected.rotation &&
+      Math.abs(onlySelected.rotation) > 0.01
+    ) {
+      const resetRotBtn = bar.createEl('button', { text: '0°', cls: 'cloverink-mini-btn' });
+      resetRotBtn.addEventListener('click', () => {
+        this.commitDocumentChange({
+          ...this.doc,
+          elements: this.doc.elements.map((el) =>
+            el.id === onlySelected.id &&
+            (el.type === 'text' || el.type === 'shape' || el.type === 'image')
+              ? { ...el, rotation: 0 }
+              : el
+          ),
+        });
+        this.updateSelectionBar();
+      });
+    }
+
+    if (!isOnlyImages) {
+      const colorInput = bar.createEl('input', {
+        type: 'color',
+        value: singleText ? singleText.color : this.color,
+        cls: 'cloverink-inline-color',
+        attr: { 'aria-label': 'Recolor selected' },
+      });
+      colorInput.addEventListener('change', () => {
+        this.recolorSelected(colorInput.value);
+      });
+    }
 
     const dupBtn = bar.createEl('button', { text: 'Duplicate', cls: 'cloverink-mini-btn' });
     dupBtn.addEventListener('click', () => this.duplicateSelected());
@@ -1936,6 +1969,11 @@ export class CloverCanvasEditor {
               this.activeTool === 'text'
             );
             break;
+          case 'image':
+            makeMoreItem(toolsGrid, 'image-plus', 'Add / paste image', () => {
+              this.togglePopover('image', anchorBtn, (sub) => this.renderInsertImagePopover(sub));
+            });
+            break;
           case 'shapes':
             makeMoreItem(
               toolsGrid,
@@ -2192,7 +2230,146 @@ export class CloverCanvasEditor {
     this.rootEl.addEventListener('click', this.onRootClick);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('paste', this.onWindowPaste);
   }
+
+  private renderInsertImagePopover(el: HTMLElement): void {
+    el.createDiv({ text: 'Insert image over canvas', cls: 'cloverink-pop-title' });
+    const row = el.createDiv({ cls: 'cloverink-pop-row' });
+
+    const pasteBtn = row.createEl('button', {
+      text: 'Paste from clipboard',
+      cls: 'cloverink-chip is-active',
+      attr: { type: 'button' },
+    });
+    pasteBtn.addEventListener('click', () => {
+      this.closePopover();
+      void this.triggerClipboardImageInsert();
+    });
+
+    const fileInput = el.createEl('input', {
+      type: 'file',
+      cls: 'cloverink-hidden-input',
+      attr: { accept: 'image/*', 'aria-label': 'Choose image to insert' },
+    });
+    fileInput.addEventListener('change', () => {
+      void (async () => {
+        const f = fileInput.files?.[0];
+        if (!f) return;
+        const mime = f.type.startsWith('image/') ? f.type : 'image/png';
+        const buf = await f.arrayBuffer();
+        this.closePopover();
+        await this.insertImageBufferOnCanvas(buf, mime);
+      })();
+    });
+
+    const pickBtn = row.createEl('button', {
+      text: 'Choose image',
+      cls: 'cloverink-chip',
+      attr: { type: 'button' },
+    });
+    pickBtn.addEventListener('click', () => {
+      fileInput.click();
+    });
+  }
+
+  private async triggerClipboardImageInsert(): Promise<void> {
+    const direct = await readImageFromSystemClipboard();
+    if (direct) {
+      await this.insertImageBufferOnCanvas(direct.buffer, direct.mimeType);
+      return;
+    }
+
+    new ClipboardPasteModal({
+      app: this.app,
+      openInEditor: false,
+      onImageCaptured: async (data) => {
+        await this.insertImageBufferOnCanvas(data.buffer, data.mimeType);
+      },
+    }).open();
+  }
+
+  private async insertImageBufferOnCanvas(buffer: ArrayBuffer, mimeType: string): Promise<void> {
+    const payload = await prepareEmbeddedImagePayload(buffer, mimeType, 1600);
+    if (!payload) {
+      new Notice('Could not decode image.');
+      return;
+    }
+
+    const wrapRect = this.canvasWrapEl.getBoundingClientRect();
+    const viewW = (wrapRect.width || 600) / Math.max(0.2, this.scale);
+    const viewH = (wrapRect.height || 400) / Math.max(0.2, this.scale);
+    const maxTargetW = Math.max(160, viewW * 0.58);
+    const maxTargetH = Math.max(120, viewH * 0.58);
+    const fitRatio = Math.min(1, maxTargetW / payload.width, maxTargetH / payload.height);
+    const w = Math.max(48, Math.round(payload.width * fitRatio));
+    const h = Math.max(48, Math.round(payload.height * fitRatio));
+
+    const centerDoc =
+      wrapRect.width > 0 && wrapRect.height > 0
+        ? this.screenToDoc(wrapRect.left + wrapRect.width / 2, wrapRect.top + wrapRect.height / 2)
+        : { x: this.doc.width / 2, y: this.doc.height / 2 };
+
+    const imageEl: ImageElement = {
+      id: generateId(),
+      type: 'image',
+      x: Math.round(centerDoc.x - w / 2),
+      y: Math.round(centerDoc.y - h / 2),
+      width: w,
+      height: h,
+      dataUrl: payload.dataUrl,
+      rotation: 0,
+    };
+
+    this.activeTool = 'lasso';
+    this.selectedIds = new Set([imageEl.id]);
+    this.updateToolButtonStates();
+    this.syncCanvasCursor();
+    this.commitDocumentChange(
+      {
+        ...this.doc,
+        elements: [...this.doc.elements, imageEl],
+      },
+      imageEl
+    );
+    this.updateSelectionBar();
+  }
+
+  private onWindowPaste = (e: ClipboardEvent): void => {
+    if (!this.isEditorActiveForShortcuts()) return;
+    const tag = (e.target as { tagName?: string } | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    const target = e.target as HTMLElement | null;
+    if (target?.isContentEditable) return;
+
+    const dt = e.clipboardData;
+    const hasPotential = hasPotentialClipboardImage(dt);
+    const snapshot = snapshotDataTransfer(dt);
+    const isStub = !hasPotential && isSamsungClipCaptureStub(snapshot.plain);
+    if (!hasPotential && !isStub) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    void (async () => {
+      const data =
+        (hasPotential ? await extractImageFromSnapshot(snapshot) : null) ||
+        (await readImageFromSystemClipboard());
+      if (data) {
+        await this.insertImageBufferOnCanvas(data.buffer, data.mimeType);
+      } else {
+        new ClipboardPasteModal({
+          app: this.app,
+          openInEditor: false,
+          initialMessage: isStub
+            ? 'Samsung Paste sent a text label instead of the screenshot image. Choose it from your keyboard clipboard bar or tap Choose image.'
+            : undefined,
+          onImageCaptured: async (captured) => {
+            await this.insertImageBufferOnCanvas(captured.buffer, captured.mimeType);
+          },
+        }).open();
+      }
+    })();
+  };
 
   private onPointerLeave = (): void => {
     if (this.hoverDocPos) {
@@ -2462,9 +2639,22 @@ export class CloverCanvasEditor {
           x: frame.singleText.x,
           y: frame.singleText.y,
         };
+        this.scaleBoxOrigin = null;
+        this.scaleOriginBounds = null;
+      } else if (selectedEls.length === 1 && selectedEls[0].type === 'image') {
+        const imgEl = selectedEls[0];
+        this.scaleBoxOrigin = {
+          cx: frame.cx,
+          cy: frame.cy,
+          startDist: Math.max(16, Math.hypot(pt.x - frame.cx, pt.y - frame.cy)),
+          origWidth: imgEl.width,
+          origHeight: imgEl.height,
+        };
+        this.scaleTextOrigin = null;
         this.scaleOriginBounds = null;
       } else {
         this.scaleTextOrigin = null;
+        this.scaleBoxOrigin = null;
         this.scaleOriginBounds = getSelectionBounds(selectedEls);
       }
       return true;
@@ -2491,6 +2681,9 @@ export class CloverCanvasEditor {
 
   private onPointerDown = (e: PointerEvent): void => {
     this.closePopover();
+    if (!this.rootEl.contains(document.activeElement)) {
+      this.canvasWrapEl.focus({ preventScroll: true });
+    }
 
     // If an inline direct text input is open, tapping anywhere on the canvas commits it cleanly
     if (this.commitActiveTextEdit) {
@@ -2942,6 +3135,31 @@ export class CloverCanvasEditor {
         return;
       }
 
+      if (this.dragSelectionMode === 'scale' && this.scaleBoxOrigin && this.preTransformDoc) {
+        const { cx, cy, startDist, origWidth, origHeight } = this.scaleBoxOrigin;
+        const curDist = Math.hypot(pt.x - cx, pt.y - cy);
+        const ratio = Math.max(0.1, Math.min(8, curDist / startDist));
+        const nextW = Math.max(24, origWidth * ratio);
+        const nextH = Math.max(24, origHeight * ratio);
+
+        this.doc = {
+          ...this.preTransformDoc,
+          elements: this.preTransformDoc.elements.map((el) =>
+            this.selectedIds.has(el.id) && el.type === 'image'
+              ? {
+                  ...el,
+                  x: cx - nextW / 2,
+                  y: cy - nextH / 2,
+                  width: nextW,
+                  height: nextH,
+                }
+              : el
+          ),
+        };
+        this.requestRender();
+        return;
+      }
+
       if (this.dragSelectionMode === 'endpoint' && this.preTransformDoc) {
         this.doc = {
           ...this.preTransformDoc,
@@ -3219,6 +3437,7 @@ export class CloverCanvasEditor {
         this.dragStartDoc = null;
         this.scaleOriginBounds = null;
         this.scaleTextOrigin = null;
+        this.scaleBoxOrigin = null;
         this.rotateOriginCenter = null;
         this.preTransformDoc = null;
         if (movedSomething) {
@@ -3311,6 +3530,7 @@ export class CloverCanvasEditor {
     }
     this.dragSelectionMode = 'none';
     this.scaleTextOrigin = null;
+    this.scaleBoxOrigin = null;
     this.rotateOriginCenter = null;
     this.requestRender();
   }
@@ -3803,6 +4023,7 @@ export class CloverCanvasEditor {
       darkModePreview: isDarkTheme,
       showPaperGrid: true,
       viewportScale: this.scale,
+      onAssetReady: () => this.requestRender(),
     });
 
     if (this.hoverDocPos && !this.isMousePanning && !this.spacePressed) {
@@ -4198,6 +4419,7 @@ export class CloverCanvasEditor {
     this.rootEl.removeEventListener('click', this.onRootClick);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('paste', this.onWindowPaste);
     this.cleanupInlineTextEditor();
     this.disposeImage?.();
   }

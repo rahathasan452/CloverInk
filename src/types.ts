@@ -45,6 +45,7 @@ export type ToolbarItemId =
   | 'style'
   | 'lasso'
   | 'text'
+  | 'image'
   | 'shapes'
   | 'redact'
   | 'crop'
@@ -72,6 +73,7 @@ export const TOOLBAR_ITEM_LABELS: Record<ToolbarItemId, string> = {
   style: 'Color & stroke size',
   lasso: 'Select & lasso',
   text: 'Text label',
+  image: 'Insert / paste image',
   shapes: 'Shapes (Arrow, Line, Rect, Ellipse)',
   redact: 'Redact / cover box',
   crop: 'Crop canvas / image',
@@ -95,6 +97,7 @@ export const DEFAULT_TOOLBAR_ITEMS: ToolbarItemConfig[] = [
   { id: 'style', visible: true },
   { id: 'lasso', visible: true },
   { id: 'text', visible: true },
+  { id: 'image', visible: false },
   { id: 'shapes', visible: false },
   { id: 'redact', visible: false },
   { id: 'crop', visible: false },
@@ -234,12 +237,24 @@ export interface RedactElement {
   intensity: number;
 }
 
+export interface ImageElement {
+  id: string;
+  type: 'image';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dataUrl: string;
+  rotation?: number;
+}
+
 export type CloverElement =
   | StrokeElement
   | ShapeElement
   | BadgeElement
   | TextElement
-  | RedactElement;
+  | RedactElement
+  | ImageElement;
 
 export interface Margins {
   top: number;

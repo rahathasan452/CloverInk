@@ -184,6 +184,14 @@ export function getSelectionFrameGeometry(
     cx = (only.x1 + only.x2) / 2;
     cy = (only.y1 + only.y2) / 2;
     rotation = only.rotation;
+  } else if (only && only.type === 'image') {
+    minX = only.x;
+    minY = only.y;
+    width = only.width;
+    height = only.height;
+    cx = only.x + only.width / 2;
+    cy = only.y + only.height / 2;
+    rotation = only.rotation || 0;
   } else {
     const bounds = getSelectionBounds(selectedEls);
     if (!bounds) return null;
@@ -640,6 +648,29 @@ export function getElementBounds(el: CloverElement): Bounds {
         maxX: Math.max(el.x, el.x + el.width),
         maxY: Math.max(el.y, el.y + el.height),
       };
+    case 'image': {
+      const ix1 = Math.min(el.x, el.x + el.width);
+      const iy1 = Math.min(el.y, el.y + el.height);
+      const ix2 = Math.max(el.x, el.x + el.width);
+      const iy2 = Math.max(el.y, el.y + el.height);
+      if (!el.rotation) {
+        return { minX: ix1, minY: iy1, maxX: ix2, maxY: iy2 };
+      }
+      const cx = (ix1 + ix2) / 2;
+      const cy = (iy1 + iy2) / 2;
+      const rotCorners = [
+        rotatePoint(ix1, iy1, cx, cy, el.rotation),
+        rotatePoint(ix2, iy1, cx, cy, el.rotation),
+        rotatePoint(ix2, iy2, cx, cy, el.rotation),
+        rotatePoint(ix1, iy2, cx, cy, el.rotation),
+      ];
+      return {
+        minX: Math.min(...rotCorners.map((c) => c[0])),
+        minY: Math.min(...rotCorners.map((c) => c[1])),
+        maxX: Math.max(...rotCorners.map((c) => c[0])),
+        maxY: Math.max(...rotCorners.map((c) => c[1])),
+      };
+    }
   }
 }
 
@@ -745,6 +776,16 @@ export function hitTestElement(el: CloverElement, x: number, y: number, radius =
       const b = getElementBounds(el);
       return x >= b.minX - radius && x <= b.maxX + radius && y >= b.minY - radius && y <= b.maxY + radius;
     }
+    case 'image': {
+      const ix1 = Math.min(el.x, el.x + el.width);
+      const iy1 = Math.min(el.y, el.y + el.height);
+      const ix2 = Math.max(el.x, el.x + el.width);
+      const iy2 = Math.max(el.y, el.y + el.height);
+      const cx = (ix1 + ix2) / 2;
+      const cy = (iy1 + iy2) / 2;
+      const [lx, ly] = el.rotation ? rotatePoint(x, y, cx, cy, -el.rotation) : [x, y];
+      return lx >= ix1 - radius && lx <= ix2 + radius && ly >= iy1 - radius && ly <= iy2 + radius;
+    }
   }
 }
 
@@ -814,6 +855,7 @@ export function translateElement(el: CloverElement, dx: number, dy: number): Clo
     case 'badge':
     case 'text':
     case 'redact':
+    case 'image':
       return {
         ...el,
         x: el.x + dx,
@@ -881,6 +923,14 @@ export function scaleElement(
         width: el.width * scaleX,
         height: el.height * scaleY,
       };
+    case 'image':
+      return {
+        ...el,
+        x: originX + (el.x - originX) * scaleX,
+        y: originY + (el.y - originY) * scaleY,
+        width: Math.max(16, el.width * scaleX),
+        height: Math.max(16, el.height * scaleY),
+      };
   }
 }
 
@@ -947,12 +997,26 @@ export function rotateElement(
         y: el.y + (newCy - oldCy),
       };
     }
+    case 'image': {
+      const oldCx = el.x + el.width / 2;
+      const oldCy = el.y + el.height / 2;
+      const [newCx, newCy] = rotatePoint(oldCx, oldCy, originX, originY, deltaRad);
+      return {
+        ...el,
+        x: el.x + (newCx - oldCx),
+        y: el.y + (newCy - oldCy),
+        rotation: (el.rotation || 0) + deltaRad,
+      };
+    }
   }
 }
 
 export function recolorElement(el: CloverElement, color: string): CloverElement {
   if (el.type === 'redact') {
     return el.mode === 'solid' ? { ...el, color } : el;
+  }
+  if (el.type === 'image') {
+    return el;
   }
   return { ...el, color };
 }

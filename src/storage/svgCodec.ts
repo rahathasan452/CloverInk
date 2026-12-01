@@ -8,6 +8,7 @@ import {
 import {
   BadgeElement,
   CloverInkDocument,
+  ImageElement,
   PaperTemplate,
   RedactElement,
   ShapeElement,
@@ -199,6 +200,14 @@ function renderRedactSvg(el: RedactElement): string {
   return `<rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" fill="${escapeXml(fill)}" rx="2"/>`;
 }
 
+function renderImageSvg(el: ImageElement): string {
+  const cx = el.x + el.width / 2;
+  const cy = el.y + el.height / 2;
+  const deg = el.rotation ? (el.rotation * 180) / Math.PI : 0;
+  const rotAttr = deg ? ` transform="rotate(${deg.toFixed(2)} ${cx.toFixed(1)} ${cy.toFixed(1)})"` : '';
+  return `<image x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" href="${escapeXml(el.dataUrl)}" preserveAspectRatio="none"${rotAttr}/>`;
+}
+
 function renderPaperTemplateSvg(
   vb: { minX: number; minY: number; width: number; height: number },
   template: PaperTemplate
@@ -207,7 +216,9 @@ function renderPaperTemplateSvg(
   const maxX = vb.minX + vb.width;
   const maxY = vb.minY + vb.height;
   const parts: string[] = ['<g class="cloverink-template" pointer-events="none">'];
-  const lineColor = 'rgba(15,23,42,0.12)';
+  // Mid-tone slate remains clearly legible on both Light and Dark note backgrounds
+  const dotColor = 'rgba(100,116,139,0.34)';
+  const lineColor = 'rgba(100,116,139,0.22)';
 
   if (template === 'dot-grid') {
     const step = 32;
@@ -215,7 +226,7 @@ function renderPaperTemplateSvg(
     const startY = Math.ceil(vb.minY / step) * step;
     for (let x = startX; x < maxX; x += step) {
       for (let y = startY; y < maxY; y += step) {
-        parts.push(`<circle cx="${x}" cy="${y}" r="0.9" fill="${lineColor}"/>`);
+        parts.push(`<circle cx="${x}" cy="${y}" r="1.5" fill="${dotColor}"/>`);
       }
     }
   } else if (template === 'grid') {
@@ -223,16 +234,16 @@ function renderPaperTemplateSvg(
     const startX = Math.ceil(vb.minX / step) * step;
     const startY = Math.ceil(vb.minY / step) * step;
     for (let x = startX; x < maxX; x += step) {
-      parts.push(`<line x1="${x}" y1="${vb.minY}" x2="${x}" y2="${maxY}" stroke="${lineColor}" stroke-width="1"/>`);
+      parts.push(`<line x1="${x}" y1="${vb.minY}" x2="${x}" y2="${maxY}" stroke="${lineColor}" stroke-width="1.15"/>`);
     }
     for (let y = startY; y < maxY; y += step) {
-      parts.push(`<line x1="${vb.minX}" y1="${y}" x2="${maxX}" y2="${y}" stroke="${lineColor}" stroke-width="1"/>`);
+      parts.push(`<line x1="${vb.minX}" y1="${y}" x2="${maxX}" y2="${y}" stroke="${lineColor}" stroke-width="1.15"/>`);
     }
   } else if (template === 'lined') {
     const step = 36;
     const startY = Math.ceil(vb.minY / step) * step;
     for (let y = startY; y < maxY; y += step) {
-      parts.push(`<line x1="${vb.minX}" y1="${y}" x2="${maxX}" y2="${y}" stroke="${lineColor}" stroke-width="1"/>`);
+      parts.push(`<line x1="${vb.minX}" y1="${y}" x2="${maxX}" y2="${y}" stroke="${lineColor}" stroke-width="1.15"/>`);
     }
   } else if (template === 'cornell') {
     const step = 36;
@@ -240,10 +251,10 @@ function renderPaperTemplateSvg(
     const summaryY = vb.minY + Math.max(vb.height - 140, Math.round(vb.height * 0.8));
     const startY = Math.ceil((vb.minY + 48) / step) * step;
     for (let y = startY; y < summaryY; y += step) {
-      parts.push(`<line x1="${vb.minX}" y1="${y}" x2="${maxX}" y2="${y}" stroke="${lineColor}" stroke-width="1"/>`);
+      parts.push(`<line x1="${vb.minX}" y1="${y}" x2="${maxX}" y2="${y}" stroke="${lineColor}" stroke-width="1.15"/>`);
     }
-    parts.push(`<line x1="${cueX}" y1="${vb.minY}" x2="${cueX}" y2="${summaryY}" stroke="rgba(239,68,68,0.28)" stroke-width="1.5"/>`);
-    parts.push(`<line x1="${vb.minX}" y1="${summaryY}" x2="${maxX}" y2="${summaryY}" stroke="rgba(239,68,68,0.28)" stroke-width="1.5"/>`);
+    parts.push(`<line x1="${cueX}" y1="${vb.minY}" x2="${cueX}" y2="${summaryY}" stroke="rgba(239,68,68,0.34)" stroke-width="1.5"/>`);
+    parts.push(`<line x1="${vb.minX}" y1="${summaryY}" x2="${maxX}" y2="${summaryY}" stroke="rgba(239,68,68,0.34)" stroke-width="1.5"/>`);
   }
 
   parts.push('</g>');
@@ -256,9 +267,10 @@ export function serializeDocumentToSvg(doc: CloverInkDocument): string {
     doc.backgroundColor && doc.backgroundColor !== 'transparent'
       ? `<rect x="${vb.minX}" y="${vb.minY}" width="${vb.width}" height="${vb.height}" fill="${escapeXml(doc.backgroundColor)}"/>`
       : '';
+  const activeTemplate = doc.paperTemplate || 'dot-grid';
   const templateSvg =
-    doc.exportTemplate && doc.paperTemplate && doc.paperTemplate !== 'blank'
-      ? renderPaperTemplateSvg(vb, doc.paperTemplate)
+    doc.exportTemplate && activeTemplate !== 'blank'
+      ? renderPaperTemplateSvg(vb, activeTemplate)
       : '';
 
   const bodyParts: string[] = [];
@@ -280,6 +292,9 @@ export function serializeDocumentToSvg(doc: CloverInkDocument): string {
         break;
       case 'redact':
         bodyParts.push(renderRedactSvg(el));
+        break;
+      case 'image':
+        bodyParts.push(renderImageSvg(el));
         break;
     }
   }
