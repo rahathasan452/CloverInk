@@ -659,10 +659,6 @@ export class CloverCanvasEditor {
 
   private isToolbarItemApplicable(id: ToolbarItemId): boolean {
     if (id === 'presets') return this.settings.penPresets.length > 0;
-    if (id === 'text' || id === 'pan') return !this.inlineMode;
-    if (id === 'redact' || id === 'crop' || id === 'margins') {
-      return this.doc.kind === 'image-annotation' && !this.inlineMode;
-    }
     if (id === 'template' || id === 'theme') {
       return this.doc.kind !== 'image-annotation';
     }
@@ -1564,32 +1560,38 @@ export class CloverCanvasEditor {
   }
 
   private renderMarginsAndTransformPopover(el: HTMLElement): void {
-    el.createDiv({ text: 'Rotate and flip image', cls: 'cloverink-pop-title' });
+    const isImage = this.doc.kind === 'image-annotation';
+    el.createDiv({
+      text: isImage ? 'Rotate and flip image' : 'Rotate canvas',
+      cls: 'cloverink-pop-title',
+    });
     const tRow = el.createDiv({ cls: 'cloverink-pop-row cloverink-transform-row' });
 
     const ccwBtn = tRow.createEl('button', { text: 'Rotate -90°', cls: 'cloverink-chip' });
-    ccwBtn.addEventListener('click', () => this.rotateImage(-90));
+    ccwBtn.addEventListener('click', () => this.rotateCanvas90(-90));
 
     const cwBtn = tRow.createEl('button', { text: 'Rotate +90°', cls: 'cloverink-chip' });
-    cwBtn.addEventListener('click', () => this.rotateImage(90));
+    cwBtn.addEventListener('click', () => this.rotateCanvas90(90));
 
-    const flipXBtn = tRow.createEl('button', {
-      text: 'Flip H',
-      cls: `cloverink-chip ${this.doc.flipX ? 'is-active' : ''}`,
-    });
-    flipXBtn.addEventListener('click', () => {
-      this.commitDocumentChange({ ...this.doc, flipX: !this.doc.flipX });
-      flipXBtn.toggleClass('is-active', Boolean(this.doc.flipX));
-    });
+    if (isImage) {
+      const flipXBtn = tRow.createEl('button', {
+        text: 'Flip H',
+        cls: `cloverink-chip ${this.doc.flipX ? 'is-active' : ''}`,
+      });
+      flipXBtn.addEventListener('click', () => {
+        this.commitDocumentChange({ ...this.doc, flipX: !this.doc.flipX });
+        flipXBtn.toggleClass('is-active', Boolean(this.doc.flipX));
+      });
 
-    const flipYBtn = tRow.createEl('button', {
-      text: 'Flip V',
-      cls: `cloverink-chip ${this.doc.flipY ? 'is-active' : ''}`,
-    });
-    flipYBtn.addEventListener('click', () => {
-      this.commitDocumentChange({ ...this.doc, flipY: !this.doc.flipY });
-      flipYBtn.toggleClass('is-active', Boolean(this.doc.flipY));
-    });
+      const flipYBtn = tRow.createEl('button', {
+        text: 'Flip V',
+        cls: `cloverink-chip ${this.doc.flipY ? 'is-active' : ''}`,
+      });
+      flipYBtn.addEventListener('click', () => {
+        this.commitDocumentChange({ ...this.doc, flipY: !this.doc.flipY });
+        flipYBtn.toggleClass('is-active', Boolean(this.doc.flipY));
+      });
+    }
 
     el.createDiv({ text: 'Expandable canvas margins (px)', cls: 'cloverink-pop-title' });
     const grid = el.createDiv({ cls: 'cloverink-margins-grid' });
@@ -1625,13 +1627,39 @@ export class CloverCanvasEditor {
     });
   }
 
-  private rotateImage(delta: 90 | -90): void {
-    const nextRot = (((this.doc.imageRotation || 0) + delta + 360) % 360) as 0 | 90 | 180 | 270;
+  private rotateCanvas90(delta: 90 | -90): void {
+    if (this.doc.kind === 'image-annotation') {
+      const nextRot = (((this.doc.imageRotation || 0) + delta + 360) % 360) as 0 | 90 | 180 | 270;
+      const nextDoc: CloverInkDocument = {
+        ...this.doc,
+        imageRotation: nextRot,
+        width: this.doc.height,
+        height: this.doc.width,
+      };
+      delete nextDoc.crop;
+      this.commitDocumentChange(nextDoc);
+      this.fitToView();
+      return;
+    }
+
+    // For handwritten notes: swap page dimensions and rotate elements cleanly around page center
+    const oldW = this.doc.margins.left + this.doc.width + this.doc.margins.right;
+    const oldH = this.doc.margins.top + this.doc.height + this.doc.margins.bottom;
+    const newW = oldH;
+    const newH = oldW;
+    const rad = (delta * Math.PI) / 180;
+    const shiftX = (newW - oldW) / 2;
+    const shiftY = (newH - oldH) / 2;
+
+    const rotatedElements = this.doc.elements.map((el) =>
+      translateElement(rotateElement(el, oldW / 2, oldH / 2, rad), shiftX, shiftY)
+    );
     const nextDoc: CloverInkDocument = {
       ...this.doc,
-      imageRotation: nextRot,
       width: this.doc.height,
       height: this.doc.width,
+      margins: { top: 0, right: 0, bottom: 0, left: 0 },
+      elements: rotatedElements,
     };
     delete nextDoc.crop;
     this.commitDocumentChange(nextDoc);
@@ -2246,9 +2274,9 @@ export class CloverCanvasEditor {
       this.setActiveTool('eraser');
     } else if (key === 'l') {
       this.setActiveTool('lasso');
-    } else if (key === 't' && !this.inlineMode) {
+    } else if (key === 't') {
       this.setActiveTool('text');
-    } else if (key === 'c' && this.doc.kind === 'image-annotation' && !this.inlineMode) {
+    } else if (key === 'c') {
       this.setActiveTool('crop');
     } else if (key === '0') {
       this.fitToView();

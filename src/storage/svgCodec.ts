@@ -35,6 +35,15 @@ function computeSvgViewBox(doc: CloverInkDocument): {
   width: number;
   height: number;
 } {
+  if (doc.crop && doc.crop.width > 4 && doc.crop.height > 4) {
+    return {
+      minX: Math.round(doc.crop.x),
+      minY: Math.round(doc.crop.y),
+      width: Math.max(20, Math.round(doc.crop.width)),
+      height: Math.max(20, Math.round(doc.crop.height)),
+    };
+  }
+
   if (doc.elements.length === 0) {
     return {
       minX: 0,

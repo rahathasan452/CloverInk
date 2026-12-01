@@ -689,6 +689,10 @@
   padding: 4px 6px;
 }
 
+.cloverink-inline-mode .cloverink-popover {
+  max-height: calc(100% - 60px);
+}
+
 .cloverink-inline-resize-handle {
   height: 12px;
   display: flex;

@@ -207,4 +207,12 @@ describe('svgCodec', () => {
     const svg = serializeDocumentToSvg(doc);
     expect(svg).toContain('transform="rotate(30.00 150.0 130.0)"');
   });
+
+  it('applies document crop rectangle to exported SVG viewBox in note mode', () => {
+    const doc = createEmptyDocument('note', 1200, 900, true);
+    doc.crop = { x: 100, y: 150, width: 420, height: 280 };
+    const svg = serializeDocumentToSvg(doc);
+    expect(svg).toContain('viewBox="100 150 420 280"');
+    expect(svg).toContain('width="420" height="280"');
+  });
 });
