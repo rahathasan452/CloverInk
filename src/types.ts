@@ -320,7 +320,7 @@ export const DEFAULT_SETTINGS: CloverInkSettings = {
   toolbarIconSize: 18,
   toolbarPosition: 'top',
   toolbarFloatingPos: null,
-  pointerStyle: 'circle',
+  pointerStyle: 'dot',
   pointerSize: 12,
   straightHighlighter: true,
   scribbleToErase: true,
