@@ -27,6 +27,12 @@ import {
   renderDocumentToCanvas,
 } from '../engine/renderer';
 import { isScribbleEraseGesture, recognizeSmartShape } from '../engine/shapeRecognition';
+import {
+  TextListKind,
+  detectActiveListKind,
+  handleTextListEnter,
+  toggleTextList,
+} from '../engine/textList';
 import { isOcrConfigured, runOcrOnBase64Png } from '../ocr/ocrService';
 import {
   extractImageFromSnapshot,
@@ -3773,6 +3779,40 @@ export class CloverCanvasEditor {
       textarea.focus();
     });
 
+    const bulletBtn = bar.createEl('button', {
+      text: '•',
+      cls: 'cloverink-mini-btn',
+      attr: { type: 'button', 'aria-label': 'Bullet list' },
+    });
+    const numberedBtn = bar.createEl('button', {
+      text: '1.',
+      cls: 'cloverink-mini-btn',
+      attr: { type: 'button', 'aria-label': 'Numbered list' },
+    });
+
+    const syncListButtons = () => {
+      const kind = detectActiveListKind(textarea.value, textarea.selectionStart ?? textarea.value.length);
+      bulletBtn.toggleClass('is-active', kind === 'bullet');
+      numberedBtn.toggleClass('is-active', kind === 'numbered');
+    };
+
+    const applyListToggle = (kind: TextListKind) => {
+      const res = toggleTextList(
+        textarea.value,
+        textarea.selectionStart ?? textarea.value.length,
+        textarea.selectionEnd ?? textarea.value.length,
+        kind
+      );
+      textarea.value = res.value;
+      textarea.focus();
+      textarea.setSelectionRange(res.selectionStart, res.selectionEnd);
+      syncListButtons();
+      syncDirectTextStyle();
+    };
+
+    bulletBtn.addEventListener('click', () => applyListToggle('bullet'));
+    numberedBtn.addEventListener('click', () => applyListToggle('numbered'));
+
     const fontSelect = bar.createEl('select', {
       cls: 'cloverink-mini-select',
       attr: { 'aria-label': 'Font family' },
@@ -3898,11 +3938,29 @@ export class CloverCanvasEditor {
     });
     doneBtn.addEventListener('click', commitText);
 
-    textarea.addEventListener('input', syncDirectTextStyle);
+    textarea.addEventListener('input', () => {
+      syncListButtons();
+      syncDirectTextStyle();
+    });
+    textarea.addEventListener('keyup', syncListButtons);
+    textarea.addEventListener('click', syncListButtons);
     textarea.addEventListener('keydown', (ev) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
         ev.preventDefault();
         commitText();
+      } else if (ev.key === 'Enter' && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        const next = handleTextListEnter(
+          textarea.value,
+          textarea.selectionStart ?? textarea.value.length,
+          textarea.selectionEnd ?? textarea.value.length
+        );
+        if (next) {
+          ev.preventDefault();
+          textarea.value = next.value;
+          textarea.setSelectionRange(next.cursor, next.cursor);
+          syncListButtons();
+          syncDirectTextStyle();
+        }
       } else if (ev.key === 'Escape') {
         ev.preventDefault();
         this.cleanupInlineTextEditor();
@@ -3912,6 +3970,7 @@ export class CloverCanvasEditor {
     this.inlineOverlayEl = textarea;
     this.inlineTextBarEl = bar;
     this.commitActiveTextEdit = commitText;
+    syncListButtons();
     syncDirectTextStyle();
     window.setTimeout(() => {
       syncDirectTextStyle();

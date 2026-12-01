@@ -60,7 +60,7 @@
 
 ### 3. Direct Text, Inserted Images & Object Editing
 All tools work across **inline canvases, handwritten notes, and image annotations**:
-- **Direct On-Canvas Text:** Tap anywhere in **Text** mode to type straight onto your image or note (no popup box). Use the slim floating pill to adjust size (`A−` / `A+`), **Bold**, *Italic*, box style (**No box / Pill / Sticky / Callout**), color, and font:
+- **Direct On-Canvas Text:** Tap anywhere in **Text** mode to type straight onto your image or note (no popup box). Use the slim floating pill to adjust size (`A−` / `A+`), **Bold**, *Italic*, **Bullet (`•`)** & **Numbered (`1.`)** lists (auto-continues on `Enter`), box style (**No box / Pill / Sticky / Callout**), color, and font:
   - **Bundled Offline Handwritten Fonts:** **Hand (Caveat)**, **Pen Note (Kalam)**, **Neat Print (Patrick Hand)**, and **Script (Dancing Script)** (plus Sans, Serif, and Mono) — work offline on Android, Windows, macOS, and iOS.
 - **Paste or Insert Images Over Any Canvas:** Press `Ctrl/Cmd+V` while editing a handwritten note or image — or open **`...` More → Add / paste image** — to place another image or screenshot right on top, then draw over it.
 - **Move, Resize, Rotate & Lasso:**
