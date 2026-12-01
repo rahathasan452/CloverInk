@@ -168,4 +168,24 @@ describe('svgCodec', () => {
     const parsedText = parsed?.elements.find((e) => e.id === 'rot-text-1');
     expect(parsedText?.type === 'text' ? parsedText.rotation : 0).toBeCloseTo(Math.PI / 4, 5);
   });
+
+  it('embeds @font-face style in SVG for aesthetic handwritten fonts without Comic Sans', () => {
+    const doc = createEmptyDocument('note', 800, 600, true);
+    doc.elements.push({
+      id: 'hand-text-1',
+      type: 'text',
+      x: 80,
+      y: 120,
+      text: 'Aesthetic Note',
+      color: '#111827',
+      fontSize: 32,
+      fontFamily: 'kalam',
+      boxStyle: 'none',
+    });
+
+    const svg = serializeDocumentToSvg(doc);
+    expect(svg).toContain('CloverInk Kalam');
+    expect(svg).toContain('@font-face');
+    expect(svg).not.toContain('Comic Sans');
+  });
 });

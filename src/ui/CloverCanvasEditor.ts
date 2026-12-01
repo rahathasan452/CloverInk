@@ -1,4 +1,5 @@
 import { App, Notice, TFile, setIcon } from 'obsidian';
+import { TEXT_FONT_OPTIONS, ensureCloverFontsLoaded } from '../engine/fonts';
 import {
   cloneElement,
   eraseStrokePartially,
@@ -249,6 +250,11 @@ export class CloverCanvasEditor {
     this.attachEvents();
     this.fitToView();
     this.requestRender();
+    void ensureCloverFontsLoaded(() => {
+      if (!this.destroyed) {
+        this.requestRender();
+      }
+    });
   }
 
   public isDirty(): boolean {
@@ -3529,13 +3535,7 @@ export class CloverCanvasEditor {
       cls: 'cloverink-mini-select',
       attr: { 'aria-label': 'Font family' },
     });
-    const fonts: { id: TextFontFamily; label: string }[] = [
-      { id: 'sans', label: 'Sans' },
-      { id: 'serif', label: 'Serif' },
-      { id: 'mono', label: 'Mono' },
-      { id: 'handwriting', label: 'Casual' },
-    ];
-    for (const f of fonts) {
+    for (const f of TEXT_FONT_OPTIONS) {
       const opt = fontSelect.createEl('option', { text: f.label, attr: { value: f.id } });
       if (f.id === fontFamily) opt.selected = true;
     }

@@ -1,4 +1,5 @@
 import { getStroke } from 'perfect-freehand';
+import { buildSvgEmbeddedFontCss, getTextFontCssFamily } from '../engine/fonts';
 import {
   getEffectiveStrokeOptions,
   getElementBounds,
@@ -126,17 +127,7 @@ function renderBadgeSvg(el: BadgeElement): string {
 }
 
 function resolveSvgFontFamily(family?: TextFontFamily): string {
-  switch (family) {
-    case 'serif':
-      return 'Georgia, Times New Roman, serif';
-    case 'mono':
-      return 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    case 'handwriting':
-      return 'Comic Sans MS, Segoe Print, cursive, sans-serif';
-    case 'sans':
-    default:
-      return 'sans-serif';
-  }
+  return getTextFontCssFamily(family);
 }
 
 function renderTextSvg(el: TextElement): string {
@@ -283,9 +274,23 @@ export function serializeDocumentToSvg(doc: CloverInkDocument): string {
   }
 
   const hasPencil = doc.elements.some((el) => el.type === 'stroke' && el.penType === 'pencil');
-  const defsSvg = hasPencil
-    ? '<defs><filter id="cloverink-pencil-grain" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" result="noise"/><feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.65 -0.32" in="noise" result="mask"/><feComposite in="SourceGraphic" in2="mask" operator="in"/></filter></defs>'
-    : '';
+  const usedTextFonts = new Set<TextFontFamily>();
+  for (const el of doc.elements) {
+    if (el.type === 'text' && el.fontFamily) {
+      usedTextFonts.add(el.fontFamily);
+    }
+  }
+  const fontCss = buildSvgEmbeddedFontCss(usedTextFonts);
+  const defsParts: string[] = [];
+  if (fontCss) {
+    defsParts.push(`<style>${fontCss}</style>`);
+  }
+  if (hasPencil) {
+    defsParts.push(
+      '<filter id="cloverink-pencil-grain" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" result="noise"/><feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1.65 -0.32" in="noise" result="mask"/><feComposite in="SourceGraphic" in2="mask" operator="in"/></filter>'
+    );
+  }
+  const defsSvg = defsParts.length > 0 ? `<defs>${defsParts.join('')}</defs>` : '';
 
   const metadataJson = escapeCdata(JSON.stringify(doc));
 

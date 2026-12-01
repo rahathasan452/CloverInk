@@ -23,7 +23,14 @@ export type PointerStyle =
   | 'diamond'
   | 'default';
 
-export type TextFontFamily = 'sans' | 'serif' | 'mono' | 'handwriting';
+export type TextFontFamily =
+  | 'sans'
+  | 'serif'
+  | 'mono'
+  | 'handwriting'
+  | 'kalam'
+  | 'neat'
+  | 'script';
 
 export type TextBoxStyle = 'none' | 'pill' | 'sticky' | 'callout';
 

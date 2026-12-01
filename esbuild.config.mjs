@@ -35,6 +35,9 @@ const context = await esbuild.context({
   format: "cjs",
   platform: "browser",
   target: "es2020",
+  loader: {
+    ".woff2": "dataurl",
+  },
   logLevel: "info",
   sourcemap: prod ? false : "inline",
   treeShaking: true,

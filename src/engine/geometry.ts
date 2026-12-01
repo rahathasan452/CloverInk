@@ -8,6 +8,7 @@ import {
   TextFontFamily,
   generateId,
 } from '../types';
+import { getTextFontCssFamily } from './fonts';
 
 export interface Bounds {
   minX: number;
@@ -33,17 +34,7 @@ export interface TextBoxGeometry {
 }
 
 export function resolveCanvasFontFamily(family?: TextFontFamily): string {
-  switch (family) {
-    case 'serif':
-      return 'Georgia, "Times New Roman", serif';
-    case 'mono':
-      return 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    case 'handwriting':
-      return '"Comic Sans MS", "Segoe Print", "Bradley Hand", cursive, sans-serif';
-    case 'sans':
-    default:
-      return '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  }
+  return getTextFontCssFamily(family);
 }
 
 export function rotatePoint(
