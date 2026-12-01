@@ -189,6 +189,32 @@ export function getStrokeOptionsForPen(
   }
 }
 
+export function computeAverageTilt(points: PointTuple[]): number {
+  if (points.length === 0) return 0;
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < points.length; i++) {
+    const t = points[i][3];
+    if (typeof t === 'number' && t > 0) {
+      sum += t;
+      count++;
+    }
+  }
+  return count > 0 ? Math.min(1, sum / count) : 0;
+}
+
+export function getEffectiveStrokeOptions(
+  el: Pick<StrokeElement, 'penType' | 'size' | 'simulatePressure' | 'points'>
+): { options: StrokeOptions; avgTilt: number } {
+  const opts = getStrokeOptionsForPen(el.penType, el.size, el.simulatePressure);
+  const avgTilt = el.penType === 'pencil' ? computeAverageTilt(el.points) : 0;
+  const options =
+    el.penType === 'pencil' && avgTilt > 0.15
+      ? { ...opts, size: (opts.size || el.size) * (1 + avgTilt * 0.95) }
+      : opts;
+  return { options, avgTilt };
+}
+
 export function getSvgPathFromStroke(stroke: number[][]): string {
   if (stroke.length === 0) return '';
   if (stroke.length === 1) {

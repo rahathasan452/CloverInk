@@ -13,6 +13,7 @@ import {
 } from '../src/engine/geometry';
 import { HistoryManager } from '../src/engine/history';
 import {
+  DEFAULT_SETTINGS,
   DEFAULT_TOOLBAR_ITEMS,
   PointTuple,
   StrokeElement,
@@ -208,5 +209,15 @@ describe('geometry & history', () => {
     expect(moved.points[0]).toEqual([15, 30, 0.6, 0.75]);
     const scaled = scaleElement(moved, 15, 30, 2, 2) as StrokeElement;
     expect(scaled.points[1]).toEqual([75, 30, 0.7, 0.8]);
+  });
+
+  it('defaults stroke simplification tolerance to 0 to preserve raw handwriting', () => {
+    expect(DEFAULT_SETTINGS.simplificationTolerance).toBe(0);
+    const pts: PointTuple[] = [
+      [0, 0, 0.4],
+      [5, 0.2, 0.6],
+      [10, 0, 0.8],
+    ];
+    expect(simplifyPoints(pts, DEFAULT_SETTINGS.simplificationTolerance)).toEqual(pts);
   });
 });

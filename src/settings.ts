@@ -429,7 +429,7 @@ export class CloverInkSettingTab extends PluginSettingTab {
           },
           {
             name: 'Stroke simplification tolerance',
-            desc: 'Higher values reduce file size for sync; 0 keeps every raw pointer point (default: 0.4 px).',
+            desc: '0 keeps every raw pen point so handwriting never snaps or changes after lifting (default: 0). Higher values delete tiny bends to shrink file size.',
             control: {
               type: 'slider',
               key: 'simplificationTolerance',
@@ -898,7 +898,7 @@ export class CloverInkSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Stroke simplification tolerance')
-      .setDesc('Higher values reduce file size for sync; 0 keeps every raw pointer point (default: 0.4 px).')
+      .setDesc('0 keeps every raw pen point so handwriting never snaps or changes after lifting (default: 0). Higher values delete tiny bends to shrink file size.')
       .addSlider((slider) =>
         slider
           .setLimits(0, 1.5, 0.1)

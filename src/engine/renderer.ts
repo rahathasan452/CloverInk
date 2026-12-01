@@ -11,8 +11,8 @@ import {
   TextElement,
 } from '../types';
 import {
+  getEffectiveStrokeOptions,
   getSelectionBounds,
-  getStrokeOptionsForPen,
   getSvgPathFromStroke,
   getTextBoxGeometry,
   getTextRotateHandlePos,
@@ -142,20 +142,6 @@ function getGraphitePattern(
   return pattern;
 }
 
-function computeAverageTilt(points: StrokeElement['points']): number {
-  if (points.length === 0) return 0;
-  let sum = 0;
-  let count = 0;
-  for (let i = 0; i < points.length; i++) {
-    const t = points[i][3];
-    if (typeof t === 'number' && t > 0) {
-      sum += t;
-      count++;
-    }
-  }
-  return count > 0 ? Math.min(1, sum / count) : 0;
-}
-
 function drawStroke(
   ctx: CanvasRenderingContext2D,
   el: StrokeElement,
@@ -165,12 +151,7 @@ function drawStroke(
 
   let entry = strokePathCache.get(el);
   if (!entry || entry.ptsLen !== el.points.length) {
-    const opts = getStrokeOptionsForPen(el.penType, el.size, el.simulatePressure);
-    const avgTilt = el.penType === 'pencil' ? computeAverageTilt(el.points) : 0;
-    const effectiveOpts =
-      el.penType === 'pencil' && avgTilt > 0.15
-        ? { ...opts, size: opts.size! * (1 + avgTilt * 0.95) }
-        : opts;
+    const { options: effectiveOpts, avgTilt } = getEffectiveStrokeOptions(el);
     const outline = getStroke(el.points, { ...effectiveOpts, last: true });
     const pathStr = getSvgPathFromStroke(outline);
     if (!pathStr) return;

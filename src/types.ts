@@ -330,7 +330,7 @@ export const DEFAULT_SETTINGS: CloverInkSettings = {
   scribbleToErase: true,
   showImageHoverButton: true,
   enableMobileClipboardPaste: true,
-  simplificationTolerance: 0.4,
+  simplificationTolerance: 0,
   ocrProvider: 'offline-builtin',
   ocrOfflineLang: 'eng',
   ocrApiKey: '',

@@ -1,7 +1,7 @@
 import { getStroke } from 'perfect-freehand';
 import {
+  getEffectiveStrokeOptions,
   getElementBounds,
-  getStrokeOptionsForPen,
   getSvgPathFromStroke,
 } from '../engine/geometry';
 import {
@@ -65,8 +65,8 @@ function computeSvgViewBox(doc: CloverInkDocument): {
 }
 
 function renderStrokeSvg(el: StrokeElement): string {
-  const opts = getStrokeOptionsForPen(el.penType, el.size, el.simulatePressure);
-  const outline = getStroke(el.points, { ...opts, last: true });
+  const { options } = getEffectiveStrokeOptions(el);
+  const outline = getStroke(el.points, { ...options, last: true });
   const d = getSvgPathFromStroke(outline);
   if (!d) return '';
   if (el.penType === 'pencil') {
