@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   eraseStrokePartially,
-  isHardwareStylusEraser,
   recolorElement,
   scaleElement,
   selectElementsInLasso,
@@ -160,20 +159,5 @@ describe('geometry & history', () => {
     expect(normalized[1]).toEqual({ id: 'pen', visible: false });
     expect(normalized.some((i) => (i.id as string) === 'badge')).toBe(false);
     expect(normalized).toHaveLength(DEFAULT_TOOLBAR_ITEMS.length);
-  });
-
-  it('detects Samsung S-Pen side buttons and stylus hardware erasers accurately', () => {
-    expect(isHardwareStylusEraser({ pointerType: 'eraser', button: 0, buttons: 1 })).toBe(true);
-    expect(isHardwareStylusEraser({ pointerType: 'pen', button: 1, buttons: 4 })).toBe(true);
-    expect(isHardwareStylusEraser({ pointerType: 'pen', button: 2, buttons: 2 })).toBe(true);
-    expect(isHardwareStylusEraser({ pointerType: 'pen', button: 5, buttons: 32 })).toBe(true);
-    expect(isHardwareStylusEraser({ pointerType: 'pen', button: 0, buttons: 33 })).toBe(true);
-    expect(isHardwareStylusEraser({ pointerType: 'pen', button: 0, buttons: 3 })).toBe(true);
-    expect(isHardwareStylusEraser({ pointerType: 'pen', button: 0, buttons: 5 })).toBe(true);
-
-    expect(isHardwareStylusEraser({ pointerType: 'pen', button: 0, buttons: 1 })).toBe(false);
-    expect(isHardwareStylusEraser({ pointerType: 'mouse', button: 1, buttons: 4 })).toBe(false);
-    expect(isHardwareStylusEraser({ pointerType: 'mouse', button: 2, buttons: 2 })).toBe(false);
-    expect(isHardwareStylusEraser({ pointerType: 'touch', button: 0, buttons: 1 })).toBe(false);
   });
 });

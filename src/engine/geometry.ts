@@ -14,29 +14,6 @@ export interface Bounds {
   maxY: number;
 }
 
-export interface StylusPointerLike {
-  pointerType: string;
-  button: number;
-  buttons: number;
-}
-
-/**
- * Detects Samsung S-Pen side barrel buttons, Surface/Wacom eraser tails,
- * and dedicated hardware eraser pointers across desktop and Android/Chromium WebViews.
- */
-export function isHardwareStylusEraser(e: StylusPointerLike): boolean {
-  if (e.pointerType === 'eraser') return true;
-  if (e.pointerType !== 'pen') return false;
-  return (
-    e.button === 5 ||
-    e.button === 2 ||
-    e.button === 1 ||
-    (e.buttons & 32) !== 0 ||
-    (e.buttons & 2) !== 0 ||
-    (e.buttons & 4) !== 0
-  );
-}
-
 export function getStrokeOptionsForPen(
   penType: PenType,
   size: number,
@@ -256,6 +233,29 @@ export function eraseStrokePartially(
   const threshold = eraserRadius + (stroke.penType === 'highlighter' ? stroke.size : stroke.size * 0.45);
   const thresholdSq = threshold * threshold;
 
+  // Fast AABB early exit before scanning points/segments
+  let eMinX = Infinity;
+  let eMinY = Infinity;
+  let eMaxX = -Infinity;
+  let eMaxY = -Infinity;
+  for (let i = 0; i < eraserPoints.length; i++) {
+    const ex = eraserPoints[i][0];
+    const ey = eraserPoints[i][1];
+    if (ex < eMinX) eMinX = ex;
+    if (ey < eMinY) eMinY = ey;
+    if (ex > eMaxX) eMaxX = ex;
+    if (ey > eMaxY) eMaxY = ey;
+  }
+  const sb = getElementBoundsCached(stroke);
+  if (
+    sb.maxX < eMinX - threshold ||
+    sb.minX > eMaxX + threshold ||
+    sb.maxY < eMinY - threshold ||
+    sb.minY > eMaxY + threshold
+  ) {
+    return [stroke];
+  }
+
   const isPointErased = (pt: PointTuple): boolean => {
     for (let i = 0; i < eraserPoints.length; i++) {
       const [ex1, ey1] = eraserPoints[i];
@@ -396,6 +396,19 @@ export function getElementBounds(el: CloverElement): Bounds {
   }
 }
 
+const elementBoundsCache = new WeakMap<CloverElement, { ptsLen: number; bounds: Bounds }>();
+
+export function getElementBoundsCached(el: CloverElement): Bounds {
+  const ptsLen = el.type === 'stroke' ? el.points.length : 0;
+  const cached = elementBoundsCache.get(el);
+  if (cached && cached.ptsLen === ptsLen) {
+    return cached.bounds;
+  }
+  const bounds = getElementBounds(el);
+  elementBoundsCache.set(el, { ptsLen, bounds });
+  return bounds;
+}
+
 export function getSelectionBounds(elements: CloverElement[]): Bounds | null {
   if (elements.length === 0) return null;
   let minX = Infinity;
@@ -403,7 +416,7 @@ export function getSelectionBounds(elements: CloverElement[]): Bounds | null {
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const el of elements) {
-    const b = getElementBounds(el);
+    const b = getElementBoundsCached(el);
     if (b.minX < minX) minX = b.minX;
     if (b.minY < minY) minY = b.minY;
     if (b.maxX > maxX) maxX = b.maxX;
@@ -415,6 +428,15 @@ export function getSelectionBounds(elements: CloverElement[]): Bounds | null {
 export function hitTestElement(el: CloverElement, x: number, y: number, radius = 10): boolean {
   switch (el.type) {
     case 'stroke': {
+      const b = getElementBoundsCached(el);
+      if (
+        x < b.minX - radius ||
+        x > b.maxX + radius ||
+        y < b.minY - radius ||
+        y > b.maxY + radius
+      ) {
+        return false;
+      }
       const r = radius + (el.penType === 'highlighter' ? el.size : el.size * 0.5);
       const rSq = r * r;
       if (el.points.length === 1) {

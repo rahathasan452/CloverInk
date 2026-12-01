@@ -54,16 +54,29 @@ function adaptColorForDarkPreview(color: string, adapt: boolean): string {
   return color;
 }
 
+const strokePathCache = new WeakMap<StrokeElement, { ptsLen: number; path: Path2D }>();
+let dotPatternLight: CanvasPattern | null = null;
+let dotPatternDark: CanvasPattern | null = null;
+
 function drawStroke(
   ctx: CanvasRenderingContext2D,
   el: StrokeElement,
   darkPreview: boolean
 ): void {
   if (el.points.length === 0) return;
-  const opts = getStrokeOptionsForPen(el.penType, el.size, el.simulatePressure);
-  const outline = getStroke(el.points, { ...opts, last: true });
-  const pathStr = getSvgPathFromStroke(outline);
-  if (!pathStr) return;
+
+  let path: Path2D;
+  const cached = strokePathCache.get(el);
+  if (cached && cached.ptsLen === el.points.length) {
+    path = cached.path;
+  } else {
+    const opts = getStrokeOptionsForPen(el.penType, el.size, el.simulatePressure);
+    const outline = getStroke(el.points, { ...opts, last: true });
+    const pathStr = getSvgPathFromStroke(outline);
+    if (!pathStr) return;
+    path = new Path2D(pathStr);
+    strokePathCache.set(el, { ptsLen: el.points.length, path });
+  }
 
   ctx.save();
   ctx.globalAlpha = el.opacity;
@@ -71,7 +84,6 @@ function drawStroke(
     ctx.globalCompositeOperation = darkPreview ? 'screen' : 'multiply';
   }
   ctx.fillStyle = adaptColorForDarkPreview(el.color, darkPreview);
-  const path = new Path2D(pathStr);
   ctx.fill(path);
   ctx.restore();
 }
@@ -287,11 +299,32 @@ function drawPaperTemplate(
   const accentColor = darkPreview ? 'rgba(248,113,113,0.35)' : 'rgba(239,68,68,0.28)';
 
   if (template === 'dot-grid') {
-    ctx.fillStyle = subtleColor;
     const step = 32;
-    for (let gx = step; gx < width; gx += step) {
-      for (let gy = step; gy < height; gy += step) {
-        ctx.fillRect(gx, gy, 1.5, 1.5);
+    let pattern = darkPreview ? dotPatternDark : dotPatternLight;
+    if (!pattern) {
+      const tile = createEl('canvas');
+      tile.width = step;
+      tile.height = step;
+      const tileCtx = tile.getContext('2d');
+      if (tileCtx) {
+        tileCtx.fillStyle = subtleColor;
+        tileCtx.fillRect(step - 1.5, step - 1.5, 1.5, 1.5);
+        pattern = ctx.createPattern(tile, 'repeat');
+        if (pattern) {
+          if (darkPreview) dotPatternDark = pattern;
+          else dotPatternLight = pattern;
+        }
+      }
+    }
+    if (pattern) {
+      ctx.fillStyle = pattern;
+      ctx.fillRect(0, 0, width, height);
+    } else {
+      ctx.fillStyle = subtleColor;
+      for (let gx = step; gx < width; gx += step) {
+        for (let gy = step; gy < height; gy += step) {
+          ctx.fillRect(gx, gy, 1.5, 1.5);
+        }
       }
     }
   } else if (template === 'grid') {

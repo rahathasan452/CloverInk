@@ -351,6 +351,7 @@ export default class CloverInkPlugin extends Plugin {
         leaf.view.refreshToolbar();
       }
     }
+    this.overlayManager?.refreshActiveEditors();
   }
 
   onunload(): void {

@@ -11,6 +11,7 @@ import {
   OcrProvider,
   OpenMode,
   PaperTemplate,
+  PointerStyle,
   SaveLocationMode,
   SaveMode,
   TOOLBAR_ITEM_LABELS,
@@ -169,6 +170,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
     } else if (key === 'saveLocationMode') {
       this.plugin.settings.saveLocationMode = value as SaveLocationMode;
       needsRefresh = true;
+    } else if (key === 'pointerStyle') {
+      this.plugin.settings.pointerStyle = value as PointerStyle;
+      needsRefresh = true;
     } else {
       settingsObj[key] = value;
     }
@@ -209,6 +213,18 @@ export class CloverInkSettingTab extends PluginSettingTab {
                 top: 'Top',
                 bottom: 'Bottom',
               },
+            },
+          },
+          {
+            name: 'Toolbar icon size',
+            desc: 'Adjust the size of toolbar icons and buttons (14–28 px).',
+            control: {
+              type: 'slider',
+              key: 'toolbarIconSize',
+              min: 14,
+              max: 28,
+              step: 1,
+              displayFormat: (v) => `${v}px`,
             },
           },
           {
@@ -308,6 +324,36 @@ export class CloverInkSettingTab extends PluginSettingTab {
             control: {
               type: 'toggle',
               key: 'defaultPenOnlyMode',
+            },
+          },
+          {
+            name: 'Canvas pointer figure',
+            desc: 'Choose the custom pointer shape displayed when drawing or annotating on the canvas.',
+            control: {
+              type: 'dropdown',
+              key: 'pointerStyle',
+              options: {
+                circle: 'Circle ring',
+                dot: 'Filled dot',
+                pen: 'Pen nib',
+                'crosshair-figure': 'Crosshair (+)',
+                target: 'Target reticle',
+                diamond: 'Diamond tip',
+                default: 'System default cursor',
+              },
+            },
+          },
+          {
+            name: 'Pointer size',
+            desc: 'Adjust the size of the custom canvas pointer figure (4–32 px).',
+            visible: () => this.plugin.settings.pointerStyle !== 'default',
+            control: {
+              type: 'slider',
+              key: 'pointerSize',
+              min: 4,
+              max: 32,
+              step: 1,
+              displayFormat: (v) => `${v}px`,
             },
           },
           {
@@ -603,6 +649,20 @@ export class CloverInkSettingTab extends PluginSettingTab {
           })
       );
 
+    const iconSizeSetting = new Setting(containerEl)
+      .setName('Toolbar icon size')
+      .setDesc(`Adjust the size of toolbar icons and buttons (${this.plugin.settings.toolbarIconSize}px).`)
+      .addSlider((slider) =>
+        slider
+          .setLimits(14, 28, 1)
+          .setValue(this.plugin.settings.toolbarIconSize)
+          .onChange((value) => {
+            this.plugin.settings.toolbarIconSize = value;
+            iconSizeSetting.setDesc(`Adjust the size of toolbar icons and buttons (${value}px).`);
+            void this.plugin.saveSettings();
+          })
+      );
+
     new Setting(containerEl)
       .setName('Show annotate button on images')
       .setDesc('Show floating draw and expand buttons on images in reading view and live preview.')
@@ -687,6 +747,45 @@ export class CloverInkSettingTab extends PluginSettingTab {
             void this.plugin.saveSettings();
           })
       );
+
+    new Setting(containerEl)
+      .setName('Canvas pointer figure')
+      .setDesc('Choose the custom pointer shape displayed when drawing or annotating on the canvas.')
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption('circle', 'Circle ring')
+          .addOption('dot', 'Filled dot')
+          .addOption('pen', 'Pen nib')
+          .addOption('crosshair-figure', 'Crosshair (+)')
+          .addOption('target', 'Target reticle')
+          .addOption('diamond', 'Diamond tip')
+          .addOption('default', 'System default cursor')
+          .setValue(this.plugin.settings.pointerStyle)
+          .onChange((value) => {
+            this.plugin.settings.pointerStyle = value as PointerStyle;
+            void this.plugin.saveSettings().then(() => {
+              this.renderFallbackSettings();
+            });
+          })
+      );
+
+    if (this.plugin.settings.pointerStyle !== 'default') {
+      const ptrSizeSetting = new Setting(containerEl)
+        .setName('Pointer size')
+        .setDesc(`Adjust the size of the custom canvas pointer figure (${this.plugin.settings.pointerSize}px).`)
+        .addSlider((slider) =>
+          slider
+            .setLimits(4, 32, 1)
+            .setValue(this.plugin.settings.pointerSize)
+            .onChange((value) => {
+              this.plugin.settings.pointerSize = value;
+              ptrSizeSetting.setDesc(
+                `Adjust the size of the custom canvas pointer figure (${value}px).`
+              );
+              void this.plugin.saveSettings();
+            })
+        );
+    }
 
     new Setting(containerEl)
       .setName('Ruler-straight highlighter snap')

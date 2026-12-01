@@ -12,6 +12,15 @@ export type PaperTemplate = 'blank' | 'lined' | 'grid' | 'dot-grid' | 'cornell';
 
 export type OcrProvider = 'offline-builtin' | 'gemini' | 'openai-compatible' | 'manual';
 
+export type PointerStyle =
+  | 'circle'
+  | 'dot'
+  | 'pen'
+  | 'crosshair-figure'
+  | 'target'
+  | 'diamond'
+  | 'default';
+
 export type TextFontFamily = 'sans' | 'serif' | 'mono' | 'handwriting';
 
 export type TextBoxStyle = 'none' | 'pill' | 'sticky' | 'callout';
@@ -274,8 +283,11 @@ export interface CloverInkSettings {
   drawAndHoldSnap: boolean;
   penPresets: PenPreset[];
   toolbarItems: ToolbarItemConfig[];
+  toolbarIconSize: number;
   toolbarPosition: 'top' | 'bottom';
   toolbarFloatingPos?: { x: number; y: number } | null;
+  pointerStyle: PointerStyle;
+  pointerSize: number;
   straightHighlighter: boolean;
   scribbleToErase: boolean;
   showImageHoverButton: boolean;
@@ -305,8 +317,11 @@ export const DEFAULT_SETTINGS: CloverInkSettings = {
   drawAndHoldSnap: true,
   penPresets: DEFAULT_PEN_PRESETS.map((p) => ({ ...p })),
   toolbarItems: DEFAULT_TOOLBAR_ITEMS.map((item) => ({ ...item })),
+  toolbarIconSize: 18,
   toolbarPosition: 'top',
   toolbarFloatingPos: null,
+  pointerStyle: 'circle',
+  pointerSize: 12,
   straightHighlighter: true,
   scribbleToErase: true,
   showImageHoverButton: true,

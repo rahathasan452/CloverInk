@@ -191,8 +191,10 @@ export class ImageOverlayManager {
     if (actionsEl) actionsEl.addClass('cloverink-hidden-img');
 
     const hostEl = embedEl.createDiv({ cls: 'cloverink-inline-host' });
-    // Prevent CodeMirror / Obsidian embed click handlers from stealing pointer events
+    // Prevent CodeMirror / Obsidian embed handlers from stealing pointer/touch events
     hostEl.addEventListener('mousedown', (e) => e.stopPropagation());
+    hostEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+    hostEl.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
     hostEl.addEventListener('click', (e) => e.stopPropagation());
 
     let currentFile = file;
@@ -310,6 +312,12 @@ export class ImageOverlayManager {
 
   invalidateCache(path: string): void {
     this.svgAdaptCache.delete(path);
+  }
+
+  refreshActiveEditors(): void {
+    for (const session of this.activeInline.values()) {
+      session.editor.refreshFromSettings();
+    }
   }
 
   destroy(): void {

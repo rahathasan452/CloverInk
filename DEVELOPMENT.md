@@ -34,12 +34,12 @@ npm run build      # Typecheck (tsc -noEmit) + production bundle (main.js)
 CloverInk sets `"isDesktopOnly": false` in `manifest.json` so it runs across desktop, iOS, and Android. **Do not import Node.js built-ins** (`fs`, `path`, `crypto`, `buffer`, etc.) inside `src/`. `esbuild.config.mjs` explicitly sets `platform: "browser"` so third-party packages such as `tesseract.js` bundle strictly browser code without Node `require()` calls in `main.js`.
 
 - `src/main.ts` — Plugin lifecycle, commands, ribbon icon, `file-menu` / `editor-menu`, and vault rename tracking.
-- `src/types.ts` & `src/settings.ts` — Document schema (`CloverInkDocument`, rich `TextElement` styling, editable `ToolbarItemConfig` & `normalizeToolbarItems()`, OCR settings), pen presets, OCR cache management UI, and `PluginSettingTab` with Obsidian 1.13+ declarative `getSettingDefinitions()` + pre-1.13 fallback.
+- `src/types.ts` & `src/settings.ts` — Document schema (`CloverInkDocument`, rich `TextElement` styling, editable `ToolbarItemConfig` & `normalizeToolbarItems()`, custom `PointerStyle`/`pointerSize`, `toolbarIconSize`, OCR settings), pen presets, OCR cache management UI, and `PluginSettingTab` with Obsidian 1.13+ declarative `getSettingDefinitions()` + pre-1.13 fallback.
 - `src/engine/`
-  - `geometry.ts` — `perfect-freehand` presets, RDP simplification, ruler-straight highlighter snapping (`straightenHighlighterPoints`), partial vector stroke splitting, hit-testing, and lasso transforms.
+  - `geometry.ts` — `perfect-freehand` presets, RDP simplification, ruler-straight highlighter snapping (`straightenHighlighterPoints`), `WeakMap` AABB bounds cache (`getElementBoundsCached`), partial vector stroke splitting, hit-testing, and lasso transforms.
   - `shapeRecognition.ts` — Draw & Hold shape recognition (lines, arrows, ellipses, rectangles) and scribble-to-erase detection (`isScribbleEraseGesture`).
   - `history.ts` — Snapshot undo/redo stack.
-  - `renderer.ts` — Canvas2D rendering, rotated/flipped base image transforms, rich text & box rendering, blur/pixelate redactions, paper templates, and PNG/OCR export.
+  - `renderer.ts` — Canvas2D rendering with `WeakMap` `Path2D` stroke caching and `dot-grid` pattern caching, rotated/flipped base image transforms, rich text & box rendering, blur/pixelate redactions, paper templates, and PNG/OCR export.
 - `src/storage/`
   - `pngMetadata.ts` — Pure `Uint8Array`/`DataView` PNG `iTXt` chunk codec with IEEE CRC-32 validation.
   - `svgCodec.ts` — Self-contained `.svg` serialization (including rich text styles & box containers) & `<metadata id="cloverink-data">` parser.
@@ -49,7 +49,7 @@ CloverInk sets `"isDesktopOnly": false` in `manifest.json` so it runs across des
   - `ocrComment.ts` — `%% cloverink-ocr-start ... %%` comment and plain-text under-embed insertion utilities.
   - `ocrService.ts` — Multi-provider OCR router (`offline-builtin`, `gemini`, `openai-compatible`, `manual`).
 - `src/ui/`
-  - `CloverCanvasEditor.ts` — Core Pointer Events canvas editor, editable movable 1-line floating pill toolbar with `"..."` More overflow & Zen collapse, Samsung S-Pen & stylus barrel-button eraser, rich inline text overlay, auto-expanding image/note margins, popovers, zoom/status HUD, copy-to-clipboard, undoable clear canvas, and shortcuts.
+  - `CloverCanvasEditor.ts` — Core Pointer Events canvas editor, editable movable 1-line floating pill toolbar with `"..."` More overflow & Zen collapse, dynamic toolbar icon size CSS vars, custom pointer figure renderer, frame-coalesced vector eraser, inline manual note scrolling (`touch-action: none` for uninterrupted stylus input), rich inline text overlay, auto-expanding image/note margins, popovers, zoom/status HUD, copy-to-clipboard, undoable clear canvas, and shortcuts.
   - `CloverInkView.ts` & `CloverInkModal.ts` — Workspace tab (`ItemView`) and popup (`Modal`) hosts with unsaved-changes confirmation (`UnsavedChangesModal.ts`).
   - `ImageOverlayManager.ts` — Reading View & Live Preview embed enhancer, dark-mode SVG class toggling, and inline canvas mounting.
   - `SaveDialogModal.ts` & `OcrResultModal.ts` — Save-mode chooser and OCR transcript review modal.

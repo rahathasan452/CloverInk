@@ -7,11 +7,11 @@
 ## Features
 
 ### Stylus-First Ink & Paper
-- **Movable 1-Line Floating Toolbar & Editable Layout:** Stays on a single clean row (never wraps to 2 lines), drags anywhere on the canvas via its grip handle (double-click the handle to reset), collapses to a compact Zen toggle, and lets you reorder or choose which tools live on the 1-line bar vs. the **`...` More** menu in **Settings → Toolbar layout**.
+- **Movable 1-Line Floating Toolbar & Editable Layout:** Stays on a single clean row (never wraps to 2 lines), drags anywhere on the canvas via its grip handle (double-click the handle to reset), collapses to a compact Zen toggle, lets you adjust **Toolbar icon size (`14–28 px`)** in **Settings → Editor**, and lets you reorder or choose which tools live on the 1-line bar vs. the **`...` More** menu in **Settings → Toolbar layout**.
 - **Smooth Vector Ink & Quick Stroke Sizes:** Fountain ink, ballpoint, pencil, and multiply highlighter with 60–120Hz pen input, optional pressure/tilt sensitivity, and a live `px` pill on the toolbar (`S/M/L/XL` quick chips, exact `px` input, or slider).
+- **Customizable Canvas Pointer:** Choose your preferred hover/drawing pointer figure (**Circle ring**, **Filled dot**, **Pen nib**, **Crosshair (+)**, **Target reticle**, **Diamond tip**, or **System default cursor**) and adjust its size (`4–32 px`) under **Settings → Stylus and canvas**.
 - **4 Pinned Favorite Pen Slots:** Keep your go-to colors and nibs one tap away on the toolbar, and customize them anytime via **Update pinned preset slot**.
-- **Samsung S-Pen & Stylus Hardware Eraser:** Hold the S-Pen side barrel button or flip a Surface/Wacom stylus tail to erase immediately without switching tools.
-- **Smart Auto-Stylus Palm Rejection:** Touch drawing works out of the box on phones and tablets. As soon as a stylus touches the canvas, CloverInk automatically enables **Stylus-only mode** (fingers pan/scroll/zoom without leaving stray marks) — or toggle it manually anytime.
+- **Smart Auto-Stylus Palm Rejection:** Touch drawing works out of the box on phones and tablets. As soon as a stylus touches the canvas, CloverInk automatically enables **Stylus-only mode** in both inline notes and workspace tabs (fingers pan/scroll/zoom without leaving stray marks) — or toggle it anytime from the HUD or toolbar.
 - **Famous-App Ease-of-Use Tools:** **Draw & Hold** smart shape snap (lines, arrows, rectangles, ellipses), **ruler-straight highlighter auto-snap**, **Scribble-to-Erase** gesture over mistakes, **1-tap Copy Image to Clipboard**, and undoable **Clear canvas**.
 - **Paper Templates & Auto-Expanding Margins:** Choose Blank, Dot Grid, Square Grid, Lined, or Cornell Notes templates (optionally embedded in saved SVGs). Both handwritten pages and annotated images automatically expand when you write near or past any edge.
 - **Auto Dark & Light Mode Adaptation:** Handwritten SVG notes automatically stay readable when switching between Light and Dark themes.
@@ -24,7 +24,7 @@
 - **Rich Text & Annotation Callouts:** Properly scaled rich **Text Mode** (`S/M/L/XL` + exact `px` size, **Bold**, *Italic*, Sans / Serif / Mono / Handwriting fonts, alignment, and **Pill**, **Sticky Note**, **Callout**, or **None** box styles), arrows, lines, rectangles, ellipses, blur / pixelate / solid redaction boxes, non-destructive crop, rotate ±90°, flip H/V, and expandable canvas margins.
 
 ### Erasable & Direct Object Editing
-- **Dual Eraser & Scribble-to-Erase:** **Partial (split)** vector eraser cuts through strokes while leaving remaining segments editable, plus a **Whole stroke** eraser, live eraser radius preview ring, S-Pen/stylus hardware eraser button support, and quick back-and-forth scribble erasing.
+- **Dual Eraser & Scribble-to-Erase:** **Partial (split)** vector eraser cuts through strokes while leaving remaining segments editable, plus a **Whole stroke** eraser, smooth live eraser radius preview ring, and quick back-and-forth scribble erasing.
 - **Direct Editing & Lasso:** Tap any object to select and move it, drag line/arrow endpoints directly, resize boxes/redactions from any corner, double-tap text labels to edit them in place, or circle multiple strokes with the Lasso tool to move, scale, recolor, or duplicate.
 
 ### Rename-Safe & Uninstall-Safe Inline Drawing
@@ -67,7 +67,6 @@
   - **3-finger tap:** Redo
   - **2-finger pinch / drag:** Zoom and pan
   - **1-finger drag (in Stylus-only mode):** Pan full canvas (or scroll Markdown note in inline mode)
-  - **Samsung S-Pen side button / stylus eraser tail:** Automatically erases while held *(on Samsung tablets, if pressing the S-Pen button opens Air Command instead, disable **Settings → Advanced features → S Pen → Air command → Open Air command with Pen button**)*
   - **Double-click toolbar grip handle:** Reset floating toolbar position
 
 ### Keyboard Shortcuts

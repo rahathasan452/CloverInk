@@ -139,8 +139,8 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-width: 34px;
-  min-height: 34px;
+  min-width: var(--cloverink-btn-size, 34px);
+  min-height: var(--cloverink-btn-size, 34px);
   padding: 4px 8px;
   border-radius: 6px;
   border: 1px solid transparent;
@@ -148,6 +148,12 @@
   color: var(--text-normal);
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease;
+}
+
+.cloverink-btn svg.svg-icon,
+.cloverink-drag-handle svg.svg-icon {
+  width: var(--cloverink-icon-size, 18px);
+  height: var(--cloverink-icon-size, 18px);
 }
 
 .cloverink-btn:hover:not(:disabled) {
@@ -209,10 +215,6 @@
   height: 100%;
   touch-action: none;
   cursor: crosshair;
-}
-
-.cloverink-canvas.cloverink-touch-pan-y {
-  touch-action: pan-y;
 }
 
 .cloverink-canvas.cloverink-cursor-grab {
@@ -814,8 +816,8 @@ body.theme-dark img.cloverink-adaptive-svg {
   }
 
   .cloverink-btn {
-    min-width: 38px;
-    min-height: 38px;
+    min-width: max(36px, var(--cloverink-btn-size, 36px));
+    min-height: max(36px, var(--cloverink-btn-size, 36px));
   }
 
   .cloverink-save-label {

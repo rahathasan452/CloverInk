@@ -176,7 +176,7 @@ export class CloverInkView extends ItemView {
   }
 
   refreshToolbar(): void {
-    this.editor?.refreshToolbar();
+    this.editor?.refreshFromSettings();
   }
 
   updateRenamedSourcePath(oldPath: string, newPath: string): void {
