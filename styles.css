@@ -38,6 +38,7 @@
   height: 100%;
   background: var(--background-primary);
   overflow: hidden;
+  overscroll-behavior: none;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -198,6 +199,7 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   background: var(--background-primary-alt);
 }
 
@@ -656,6 +658,11 @@
   border-top: 1px solid var(--background-modifier-border);
   cursor: ns-resize;
   touch-action: none;
+  overscroll-behavior: none;
+}
+
+.is-mobile .cloverink-inline-resize-handle {
+  height: 20px;
 }
 
 .cloverink-resize-pill {
@@ -816,7 +823,12 @@ body.theme-dark img.cloverink-adaptive-svg {
   }
 
   .cloverink-hud {
-    right: 8px;
-    bottom: 8px;
+    right: 10px;
+    bottom: calc(46px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .cloverink-inline-mode .cloverink-hud {
+    right: 10px;
+    bottom: 10px;
   }
 }

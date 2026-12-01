@@ -14,6 +14,29 @@ export interface Bounds {
   maxY: number;
 }
 
+export interface StylusPointerLike {
+  pointerType: string;
+  button: number;
+  buttons: number;
+}
+
+/**
+ * Detects Samsung S-Pen side barrel buttons, Surface/Wacom eraser tails,
+ * and dedicated hardware eraser pointers across desktop and Android/Chromium WebViews.
+ */
+export function isHardwareStylusEraser(e: StylusPointerLike): boolean {
+  if (e.pointerType === 'eraser') return true;
+  if (e.pointerType !== 'pen') return false;
+  return (
+    e.button === 5 ||
+    e.button === 2 ||
+    e.button === 1 ||
+    (e.buttons & 32) !== 0 ||
+    (e.buttons & 2) !== 0 ||
+    (e.buttons & 4) !== 0
+  );
+}
+
 export function getStrokeOptionsForPen(
   penType: PenType,
   size: number,

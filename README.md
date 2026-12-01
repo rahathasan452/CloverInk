@@ -28,7 +28,7 @@
 - **Direct Editing & Lasso:** Tap any object to select and move it, drag line/arrow endpoints directly, resize boxes/redactions from any corner, double-tap text labels to edit them in place, or circle multiple strokes with the Lasso tool to move, scale, recolor, or duplicate.
 
 ### Rename-Safe & Uninstall-Safe Inline Drawing
-- Draw directly inside your Markdown note over any embedded `![[...svg]]` or image using the **Draw** button or **Insert inline handwritten canvas** command.
+- Draw directly inside your Markdown note over any embedded `![[...svg]]` or image using the **Draw** button or **Insert inline handwritten canvas** command. Click **Done** to save changes or **×** (Cancel) to close without saving.
 - Every inline canvas is backed by a standard Markdown image embed (`![[...svg]]`), so renaming files updates links automatically and disabling CloverInk still leaves every drawing visible as a normal image.
 
 ### Built-In Offline OCR (Image & Handwriting) & Vault Search
@@ -67,7 +67,7 @@
   - **3-finger tap:** Redo
   - **2-finger pinch / drag:** Zoom and pan
   - **1-finger drag (in Stylus-only mode):** Pan full canvas (or scroll Markdown note in inline mode)
-  - **Samsung S-Pen side button / stylus eraser tail:** Automatically erases while held
+  - **Samsung S-Pen side button / stylus eraser tail:** Automatically erases while held *(on Samsung tablets, if pressing the S-Pen button opens Air Command instead, disable **Settings → Advanced features → S Pen → Air command → Open Air command with Pen button**)*
   - **Double-click toolbar grip handle:** Reset floating toolbar position
 
 ### Keyboard Shortcuts
