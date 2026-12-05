@@ -73,7 +73,7 @@ export const TOOLBAR_ITEM_LABELS: Record<ToolbarItemId, string> = {
   style: 'Color & stroke size',
   lasso: 'Select & lasso',
   text: 'Text label',
-  image: 'Insert / paste image',
+  image: 'Insert image',
   shapes: 'Shapes (Arrow, Line, Rect, Ellipse)',
   redact: 'Redact / cover box',
   crop: 'Crop canvas / image',

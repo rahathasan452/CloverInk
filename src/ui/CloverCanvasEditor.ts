@@ -72,7 +72,6 @@ import {
   generateId,
   normalizeToolbarItems,
 } from '../types';
-import { ClipboardPasteModal } from './ClipboardPasteModal';
 import { OcrResultModal } from './OcrResultModal';
 import { SaveDialogModal } from './SaveDialogModal';
 
@@ -987,9 +986,10 @@ export class CloverCanvasEditor {
           this.createToolBtn(
             ensureMainGroup(),
             'image-plus',
-            'Insert or paste image object',
-            (btn) => {
-              this.togglePopover('image', btn, (el) => this.renderInsertImagePopover(el));
+            'Insert image from device',
+            () => {
+              this.closePopover();
+              this.openInsertImageFilePicker();
             }
           );
           break;
@@ -2121,8 +2121,9 @@ export class CloverCanvasEditor {
             );
             break;
           case 'image':
-            makeMoreItem(toolsGrid, 'image-plus', 'Add / paste image', () => {
-              this.togglePopover('image', anchorBtn, (sub) => this.renderInsertImagePopover(sub));
+            makeMoreItem(toolsGrid, 'image-plus', 'Add image', () => {
+              this.closePopover();
+              this.openInsertImageFilePicker();
             });
             break;
           case 'shapes':
@@ -2409,60 +2410,24 @@ export class CloverCanvasEditor {
     window.addEventListener('resize', this.onWindowResize);
   }
 
-  private renderInsertImagePopover(el: HTMLElement): void {
-    el.createDiv({ text: 'Insert image over canvas', cls: 'cloverink-pop-title' });
-    const row = el.createDiv({ cls: 'cloverink-pop-row' });
-
-    const pasteBtn = row.createEl('button', {
-      text: 'Paste from clipboard',
-      cls: 'cloverink-chip is-active',
-      attr: { type: 'button' },
-    });
-    pasteBtn.addEventListener('click', () => {
-      this.closePopover();
-      void this.triggerClipboardImageInsert();
-    });
-
-    const fileInput = el.createEl('input', {
+  private openInsertImageFilePicker(): void {
+    this.rootEl.querySelectorAll('.cloverink-hidden-image-picker').forEach((el) => el.remove());
+    const fileInput = this.rootEl.createEl('input', {
       type: 'file',
-      cls: 'cloverink-hidden-input',
+      cls: 'cloverink-hidden-input cloverink-hidden-image-picker',
       attr: { accept: 'image/*', 'aria-label': 'Choose image to insert' },
     });
     fileInput.addEventListener('change', () => {
       void (async () => {
         const f = fileInput.files?.[0];
+        fileInput.remove();
         if (!f) return;
         const mime = f.type.startsWith('image/') ? f.type : 'image/png';
         const buf = await f.arrayBuffer();
-        this.closePopover();
         await this.insertImageBufferOnCanvas(buf, mime);
       })();
     });
-
-    const pickBtn = row.createEl('button', {
-      text: 'Choose image',
-      cls: 'cloverink-chip',
-      attr: { type: 'button' },
-    });
-    pickBtn.addEventListener('click', () => {
-      fileInput.click();
-    });
-  }
-
-  private async triggerClipboardImageInsert(): Promise<void> {
-    const direct = await readImageFromSystemClipboard();
-    if (direct) {
-      await this.insertImageBufferOnCanvas(direct.buffer, direct.mimeType);
-      return;
-    }
-
-    new ClipboardPasteModal({
-      app: this.app,
-      openInEditor: false,
-      onImageCaptured: async (data) => {
-        await this.insertImageBufferOnCanvas(data.buffer, data.mimeType);
-      },
-    }).open();
+    fileInput.click();
   }
 
   private async insertImageBufferOnCanvas(buffer: ArrayBuffer, mimeType: string): Promise<void> {
@@ -2537,16 +2502,7 @@ export class CloverCanvasEditor {
       if (data) {
         await this.insertImageBufferOnCanvas(data.buffer, data.mimeType);
       } else {
-        new ClipboardPasteModal({
-          app: this.app,
-          openInEditor: false,
-          initialMessage: isStub
-            ? 'Keyboard paste sent a text label instead of the screenshot image. Choose it from your keyboard clipboard bar or tap Choose image.'
-            : undefined,
-          onImageCaptured: async (captured) => {
-            await this.insertImageBufferOnCanvas(captured.buffer, captured.mimeType);
-          },
-        }).open();
+        new Notice('Could not read pasted clipboard image.');
       }
     })();
     return true;

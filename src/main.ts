@@ -14,14 +14,13 @@ import {
 } from './storage/clipboardImage';
 import { VaultStorageService } from './storage/vaultStorage';
 import {
+  OpenMode,
   CloverInkSettings,
   DEFAULT_PEN_PRESETS,
   DEFAULT_SETTINGS,
-  OpenMode,
   createEmptyDocument,
   normalizeToolbarItems,
 } from './types';
-import { ClipboardPasteModal } from './ui/ClipboardPasteModal';
 import { CloverInkModal } from './ui/CloverInkModal';
 import { CloverInkView, VIEW_TYPE_CLOVERINK } from './ui/CloverInkView';
 import { ImageOverlayManager } from './ui/ImageOverlayManager';
@@ -96,22 +95,6 @@ export default class CloverInkPlugin extends Plugin {
           void this.openCloverEditor(active);
         }
         return true;
-      },
-    });
-
-    this.addCommand({
-      id: 'paste-clipboard-image-in-note',
-      name: 'Paste image from clipboard into note',
-      callback: () => {
-        void this.pasteClipboardImageIntoNote(false);
-      },
-    });
-
-    this.addCommand({
-      id: 'annotate-clipboard-image',
-      name: 'Annotate image from clipboard',
-      callback: () => {
-        void this.pasteClipboardImageIntoNote(true);
       },
     });
 
@@ -213,15 +196,6 @@ export default class CloverInkPlugin extends Plugin {
               void this.openNewHandwrittenNote();
             });
         });
-
-        menu.addItem((item) => {
-          item
-            .setTitle('CloverInk: Paste image from clipboard')
-            .setIcon('clipboard-paste')
-            .onClick(() => {
-              void this.pasteClipboardImageIntoNote(false, editor, info.file?.path);
-            });
-        });
       })
     );
 
@@ -258,7 +232,6 @@ export default class CloverInkPlugin extends Plugin {
           targetNode && targetNode.instanceOf(HTMLElement) ? targetNode : targetNode?.parentElement;
         if (!targetEl) return;
         if (
-          targetEl.closest('.cloverink-paste-zone') ||
           targetEl.closest('.cloverink-direct-text-input') ||
           targetEl.tagName === 'INPUT' ||
           targetEl.tagName === 'TEXTAREA'
@@ -426,19 +399,7 @@ export default class CloverInkPlugin extends Plugin {
       return;
     }
     if (isClipStub) {
-      new ClipboardPasteModal({
-        app: this.app,
-        openInEditor: false,
-        initialMessage:
-          'Keyboard paste sent a text label instead of the screenshot image. Tap the box above and choose the screenshot from your keyboard clipboard bar, or tap Choose image.',
-        fallbackText: snapshot.plain,
-        onImageCaptured: async (captured) => {
-          await this.saveAndInsertClipboardImage(captured, editor, sourceNotePath, false);
-        },
-        onInsertFallbackText: (text) => {
-          editor.replaceSelection(text);
-        },
-      }).open();
+      new Notice('Could not read screenshot image from keyboard clipboard.');
       return;
     }
     if (snapshot.plain) {
@@ -477,31 +438,6 @@ export default class CloverInkPlugin extends Plugin {
     if (openInEditor) {
       await this.openCloverEditor(savedFile, resolvedNotePath);
     }
-  }
-
-  private async pasteClipboardImageIntoNote(
-    openInEditor: boolean,
-    explicitEditor?: Editor,
-    explicitNotePath?: string
-  ): Promise<void> {
-    const activeMd = this.app.workspace.getActiveViewOfType(MarkdownView);
-    const targetEditor = explicitEditor || activeMd?.editor || null;
-    const sourceNotePath =
-      explicitNotePath || activeMd?.file?.path || this.app.workspace.getActiveFile()?.path;
-
-    const silent = await readImageFromSystemClipboard();
-    if (silent) {
-      await this.saveAndInsertClipboardImage(silent, targetEditor, sourceNotePath, openInEditor);
-      return;
-    }
-
-    new ClipboardPasteModal({
-      app: this.app,
-      openInEditor,
-      onImageCaptured: async (data) => {
-        await this.saveAndInsertClipboardImage(data, targetEditor, sourceNotePath, openInEditor);
-      },
-    }).open();
   }
 
   private async runOcrOnVaultFile(file: TFile): Promise<void> {
