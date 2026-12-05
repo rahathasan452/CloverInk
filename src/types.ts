@@ -54,6 +54,7 @@ export type ToolbarItemId =
   | 'theme'
   | 'pan'
   | 'palm'
+  | 'autoExpand'
   | 'ocr'
   | 'fit'
   | 'copy'
@@ -73,7 +74,7 @@ export const TOOLBAR_ITEM_LABELS: Record<ToolbarItemId, string> = {
   style: 'Color & stroke size',
   lasso: 'Select & lasso',
   text: 'Text label',
-  image: 'Insert image',
+  image: 'Upload image',
   shapes: 'Shapes (Arrow, Line, Rect, Ellipse)',
   redact: 'Redact / cover box',
   crop: 'Crop canvas / image',
@@ -82,6 +83,7 @@ export const TOOLBAR_ITEM_LABELS: Record<ToolbarItemId, string> = {
   theme: 'Theme ink adaptation (Notes only)',
   pan: 'Pan canvas',
   palm: 'Stylus-only palm rejection',
+  autoExpand: 'Auto-expand canvas',
   ocr: 'OCR / text recognition',
   fit: 'Fit to view',
   copy: 'Copy image to clipboard',
@@ -106,6 +108,7 @@ export const DEFAULT_TOOLBAR_ITEMS: ToolbarItemConfig[] = [
   { id: 'theme', visible: false },
   { id: 'pan', visible: false },
   { id: 'palm', visible: false },
+  { id: 'autoExpand', visible: false },
   { id: 'ocr', visible: false },
   { id: 'fit', visible: false },
   { id: 'copy', visible: false },

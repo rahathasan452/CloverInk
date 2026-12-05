@@ -106,13 +106,15 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 24px;
-  min-width: 24px;
-  height: 30px;
+  width: 26px;
+  min-width: 26px;
+  height: var(--cloverink-btn-size, 34px);
+  min-height: var(--cloverink-btn-size, 34px);
   padding: 0;
   border-radius: 6px;
-  border: 1px solid transparent;
-  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  background: transparent;
+  box-shadow: none;
   color: var(--text-muted);
   cursor: pointer;
 }
@@ -127,8 +129,12 @@
 }
 
 .cloverink-tb-scroll-btn svg.svg-icon {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  flex: 0 0 auto;
+  display: block;
 }
 
 .cloverink-toolbar-pinned {
@@ -214,13 +220,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
   gap: 5px;
   min-width: var(--cloverink-btn-size, 34px);
   min-height: var(--cloverink-btn-size, 34px);
-  padding: 4px 8px;
+  padding: 4px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
+  box-shadow: none;
   color: var(--text-normal);
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease;
@@ -230,6 +238,10 @@
 .cloverink-drag-handle svg.svg-icon {
   width: var(--cloverink-icon-size, 18px);
   height: var(--cloverink-icon-size, 18px);
+  min-width: var(--cloverink-icon-size, 18px);
+  min-height: var(--cloverink-icon-size, 18px);
+  flex: 0 0 auto;
+  display: block;
 }
 
 .cloverink-btn:hover:not(:disabled) {
@@ -593,24 +605,40 @@
   margin-bottom: 6px;
 }
 
+.cloverink-popover.is-icon-menu {
+  min-width: 196px;
+  max-width: min(232px, calc(100% - 16px));
+}
+
 .cloverink-more-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 
 .cloverink-more-item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 6px;
+  justify-content: center;
+  width: 100%;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 8px;
   border: 1px solid var(--background-modifier-border);
   background: var(--background-secondary);
+  box-shadow: none;
   color: var(--text-normal);
-  font-size: 12px;
-  text-align: left;
   cursor: pointer;
+}
+
+.cloverink-more-item svg.svg-icon {
+  width: var(--cloverink-icon-size, 18px);
+  height: var(--cloverink-icon-size, 18px);
+  min-width: var(--cloverink-icon-size, 18px);
+  min-height: var(--cloverink-icon-size, 18px);
+  flex: 0 0 auto;
+  display: block;
 }
 
 .cloverink-more-item:hover {

@@ -1,4 +1,4 @@
-import { App, Notice, TFile, setIcon } from 'obsidian';
+import { App, Notice, TFile, setIcon, setTooltip } from 'obsidian';
 import { TEXT_FONT_OPTIONS, ensureCloverFontsLoaded } from '../engine/fonts';
 import {
   cloneElement,
@@ -183,6 +183,7 @@ export class CloverCanvasEditor {
   private saveBtn!: HTMLButtonElement;
   private palmBtn: HTMLButtonElement | null = null;
   private themeBtn: HTMLButtonElement | null = null;
+  private autoExpandBtn: HTMLButtonElement | null = null;
   private colorDotEl: HTMLElement | null = null;
   private sizeLabelEl: HTMLElement | null = null;
   private collapseBtn: HTMLButtonElement | null = null;
@@ -584,6 +585,9 @@ export class CloverCanvasEditor {
     this.updateUndoRedoButtons();
     this.updateToolButtonStates();
     this.updatePresetButtonStates();
+    this.updatePalmButton();
+    this.updateThemeButton();
+    this.updateAutoExpandButton();
     this.updateHud();
     if (!this.inlineMode) {
       window.requestAnimationFrame(() => this.applyFloatingToolbarPosition());
@@ -775,18 +779,28 @@ export class CloverCanvasEditor {
     handle.addEventListener('touchcancel', (ev) => ev.stopPropagation());
   }
 
+  private setSafeIcon(el: HTMLElement, icon: string, fallback?: string): void {
+    el.empty();
+    setIcon(el, icon);
+    if (!el.querySelector('svg') && fallback) {
+      setIcon(el, fallback);
+    }
+  }
+
   private createToolBtn(
     parent: HTMLElement,
     icon: string,
     label: string,
     onClick: (btn: HTMLButtonElement) => void,
-    key?: string
+    key?: string,
+    fallbackIcon?: string
   ): HTMLButtonElement {
     const btn = parent.createEl('button', {
       cls: 'cloverink-btn',
       attr: { 'aria-label': label, type: 'button' },
     });
-    setIcon(btn, icon);
+    this.setSafeIcon(btn, icon, fallbackIcon);
+    setTooltip(btn, label, { delay: 450, placement: 'top' });
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       onClick(btn);
@@ -815,6 +829,7 @@ export class CloverCanvasEditor {
     this.updatePresetButtonStates();
     this.updatePalmButton();
     this.updateThemeButton();
+    this.updateAutoExpandButton();
     this.updateSaveIndicator();
     this.syncCanvasCursor();
     if (!this.inlineMode) {
@@ -834,6 +849,7 @@ export class CloverCanvasEditor {
     this.presetButtons.clear();
     this.palmBtn = null;
     this.themeBtn = null;
+    this.autoExpandBtn = null;
     this.colorDotEl = null;
     this.sizeLabelEl = null;
 
@@ -842,7 +858,8 @@ export class CloverCanvasEditor {
         cls: 'cloverink-drag-handle',
         attr: { 'aria-label': 'Drag to move toolbar (double-click to reset)' },
       });
-      setIcon(dragHandle, 'grip-vertical');
+      this.setSafeIcon(dragHandle, 'grip-vertical');
+      setTooltip(dragHandle, 'Drag to move toolbar (double-click to reset)', { delay: 450, placement: 'top' });
       this.attachToolbarDrag(dragHandle);
     }
 
@@ -850,7 +867,8 @@ export class CloverCanvasEditor {
       cls: 'cloverink-tb-scroll-btn is-left is-hidden',
       attr: { type: 'button', 'aria-label': 'Scroll toolbar left' },
     });
-    setIcon(this.tbScrollLeftBtn, 'chevron-left');
+    this.setSafeIcon(this.tbScrollLeftBtn, 'chevron-left');
+    setTooltip(this.tbScrollLeftBtn, 'Scroll toolbar left', { delay: 450, placement: 'top' });
 
     const track = tb.createDiv({ cls: 'cloverink-toolbar-track' });
     this.toolbarTrackEl = track;
@@ -918,10 +936,12 @@ export class CloverCanvasEditor {
           activeGroup = null;
           const presetGroup = track.createDiv({ cls: 'cloverink-btn-group cloverink-preset-group' });
           for (const preset of this.settings.penPresets) {
+            const pLabel = `${preset.label} (${preset.size}px)`;
             const pBtn = presetGroup.createEl('button', {
               cls: 'cloverink-btn cloverink-preset-btn',
-              attr: { type: 'button', 'aria-label': `${preset.label} (${preset.size}px)` },
+              attr: { type: 'button', 'aria-label': pLabel },
             });
+            setTooltip(pBtn, pLabel, { delay: 450, placement: 'top' });
             const dot = pBtn.createSpan({ cls: 'cloverink-preset-dot' });
             dot.setCssStyles({ backgroundColor: preset.color });
             if (preset.tool === 'highlighter') {
@@ -966,7 +986,8 @@ export class CloverCanvasEditor {
               this.setActiveTool('highlighter');
               this.closePopover();
             },
-            'highlighter'
+            'highlighter',
+            'edit-2'
           );
           break;
         }
@@ -993,6 +1014,7 @@ export class CloverCanvasEditor {
             cls: 'cloverink-btn cloverink-color-trigger',
             attr: { 'aria-label': 'Color and stroke size', type: 'button' },
           });
+          setTooltip(sizeBtn, 'Color and stroke size', { delay: 450, placement: 'top' });
           const dot = sizeBtn.createSpan({ cls: 'cloverink-color-dot' });
           dot.setCssStyles({ backgroundColor: this.getActiveColor() });
           this.colorDotEl = dot;
@@ -1015,7 +1037,8 @@ export class CloverCanvasEditor {
               this.setActiveTool('lasso');
               this.closePopover();
             },
-            'lasso'
+            'lasso',
+            'mouse-pointer'
           );
           break;
         }
@@ -1036,11 +1059,13 @@ export class CloverCanvasEditor {
           this.createToolBtn(
             ensureMainGroup(),
             'image-plus',
-            'Insert image from device',
+            'Upload image to canvas',
             () => {
               this.closePopover();
               this.openInsertImageFilePicker();
-            }
+            },
+            undefined,
+            'image'
           );
           break;
         }
@@ -1143,15 +1168,40 @@ export class CloverCanvasEditor {
               this.penOnlyMode = !this.penOnlyMode;
               this.updatePalmButton();
               this.updateHud();
-            }
+            },
+            undefined,
+            'edit-3'
+          );
+          break;
+        }
+        case 'autoExpand': {
+          this.autoExpandBtn = this.createToolBtn(
+            ensureMainGroup(),
+            'unfold-vertical',
+            'Auto-expand canvas',
+            () => {
+              this.settings.autoExpandCanvas = !this.settings.autoExpandCanvas;
+              this.updateAutoExpandButton();
+              this.showSnapHint(this.settings.autoExpandCanvas ? 'Auto-expand: on' : 'Auto-expand: off');
+              void this.onSaveSettings?.();
+            },
+            undefined,
+            'arrow-up-down'
           );
           break;
         }
         case 'ocr': {
-          this.createToolBtn(ensureMainGroup(), 'scan-text', 'OCR text recognition', () => {
-            this.closePopover();
-            this.openOcrModal();
-          });
+          this.createToolBtn(
+            ensureMainGroup(),
+            'scan-text',
+            'OCR text recognition',
+            () => {
+              this.closePopover();
+              this.openOcrModal();
+            },
+            undefined,
+            'file-text'
+          );
           break;
         }
         case 'fit': {
@@ -1182,7 +1232,8 @@ export class CloverCanvasEditor {
       cls: 'cloverink-tb-scroll-btn is-right is-hidden',
       attr: { type: 'button', 'aria-label': 'Scroll toolbar right' },
     });
-    setIcon(this.tbScrollRightBtn, 'chevron-right');
+    this.setSafeIcon(this.tbScrollRightBtn, 'chevron-right');
+    setTooltip(this.tbScrollRightBtn, 'Scroll toolbar right', { delay: 450, placement: 'top' });
     this.tbScrollRightBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       const step = Math.max(120, Math.round(track.clientWidth * 0.65));
@@ -1208,11 +1259,13 @@ export class CloverCanvasEditor {
 
     // Save & Actions
     const saveGroup = pinned.createDiv({ cls: 'cloverink-btn-group cloverink-save-group' });
+    const saveLabel = this.inlineMode ? 'Save and close inline canvas' : 'Save (Ctrl+S)';
     this.saveBtn = saveGroup.createEl('button', {
       cls: 'cloverink-btn cloverink-save-btn mod-cta',
-      attr: { 'aria-label': this.inlineMode ? 'Save and close inline canvas' : 'Save (Ctrl+S)', type: 'button' },
+      attr: { 'aria-label': saveLabel, type: 'button' },
     });
-    setIcon(this.saveBtn, this.inlineMode ? 'check' : 'save');
+    this.setSafeIcon(this.saveBtn, this.inlineMode ? 'check' : 'save');
+    setTooltip(this.saveBtn, saveLabel, { delay: 450, placement: 'top' });
     this.saveBtn.createSpan({
       text: this.inlineMode ? 'Done' : 'Save',
       cls: 'cloverink-save-label',
@@ -1545,26 +1598,35 @@ export class CloverCanvasEditor {
 
   private updatePalmButton(): void {
     if (!this.palmBtn) return;
+    const label = this.penOnlyMode
+      ? 'Palm rejection on: stylus draws, fingers pan and zoom'
+      : 'Palm rejection off: 1-finger touch draws';
     this.palmBtn.toggleClass('is-active', this.penOnlyMode);
     this.palmBtn.setAttribute('aria-pressed', String(this.penOnlyMode));
-    this.palmBtn.setAttribute(
-      'aria-label',
-      this.penOnlyMode
-        ? 'Palm rejection on: stylus draws, fingers pan and zoom'
-        : 'Palm rejection off: 1-finger touch draws'
-    );
+    this.palmBtn.setAttribute('aria-label', label);
+    setTooltip(this.palmBtn, label, { delay: 450, placement: 'top' });
   }
 
   private updateThemeButton(): void {
     if (!this.themeBtn) return;
+    const label = this.doc.adaptToTheme
+      ? 'Theme ink adaptation on (adapts to dark and light mode)'
+      : 'Theme ink adaptation off (fixed colors)';
     this.themeBtn.toggleClass('is-active', this.doc.adaptToTheme);
     this.themeBtn.setAttribute('aria-pressed', String(this.doc.adaptToTheme));
-    this.themeBtn.setAttribute(
-      'aria-label',
-      this.doc.adaptToTheme
-        ? 'Theme ink adaptation on (adapts to dark and light mode)'
-        : 'Theme ink adaptation off (fixed colors)'
-    );
+    this.themeBtn.setAttribute('aria-label', label);
+    setTooltip(this.themeBtn, label, { delay: 450, placement: 'top' });
+  }
+
+  private updateAutoExpandButton(): void {
+    if (!this.autoExpandBtn) return;
+    const label = this.settings.autoExpandCanvas
+      ? 'Auto-expand canvas: on'
+      : 'Auto-expand canvas: off';
+    this.autoExpandBtn.toggleClass('is-active', this.settings.autoExpandCanvas);
+    this.autoExpandBtn.setAttribute('aria-pressed', String(this.settings.autoExpandCanvas));
+    this.autoExpandBtn.setAttribute('aria-label', label);
+    setTooltip(this.autoExpandBtn, label, { delay: 450, placement: 'top' });
   }
 
   private updateSaveIndicator(): void {
@@ -1620,6 +1682,7 @@ export class CloverCanvasEditor {
     }
     this.openPopoverKey = key;
     this.popoverEl.empty();
+    this.popoverEl.toggleClass('is-icon-menu', key === 'more');
     builder(this.popoverEl);
     this.popoverEl.removeClass('is-hidden');
 
@@ -1654,6 +1717,7 @@ export class CloverCanvasEditor {
 
   private closePopover(): void {
     this.openPopoverKey = null;
+    this.popoverEl.removeClass('is-icon-menu');
     this.popoverEl.addClass('is-hidden');
   }
 
@@ -2068,6 +2132,7 @@ export class CloverCanvasEditor {
       'style',
       'lasso',
       'text',
+      'image',
       'shapes',
       'redact',
       'crop',
@@ -2084,14 +2149,15 @@ export class CloverCanvasEditor {
       label: string,
       onClick: () => void,
       active = false,
-      danger = false
+      danger = false,
+      fallbackIcon?: string
     ) => {
       const b = grid.createEl('button', {
         cls: `cloverink-more-item ${active ? 'is-active' : ''} ${danger ? 'is-danger' : ''}`,
-        attr: { type: 'button' },
+        attr: { type: 'button', 'aria-label': label, 'aria-pressed': String(active) },
       });
-      setIcon(b, icon);
-      b.createSpan({ text: label });
+      this.setSafeIcon(b, icon, fallbackIcon);
+      setTooltip(b, label, { delay: 450, placement: 'top' });
       b.addEventListener('click', (e) => {
         e.stopPropagation();
         onClick();
@@ -2123,7 +2189,9 @@ export class CloverCanvasEditor {
                 this.setActiveTool('highlighter');
                 this.closePopover();
               },
-              this.activeTool === 'highlighter'
+              this.activeTool === 'highlighter',
+              false,
+              'edit-2'
             );
             break;
           case 'eraser':
@@ -2155,7 +2223,9 @@ export class CloverCanvasEditor {
                 this.setActiveTool('lasso');
                 this.closePopover();
               },
-              this.activeTool === 'lasso'
+              this.activeTool === 'lasso',
+              false,
+              'mouse-pointer'
             );
             break;
           case 'text':
@@ -2171,10 +2241,18 @@ export class CloverCanvasEditor {
             );
             break;
           case 'image':
-            makeMoreItem(toolsGrid, 'image-plus', 'Add image', () => {
-              this.closePopover();
-              this.openInsertImageFilePicker();
-            });
+            makeMoreItem(
+              toolsGrid,
+              'image-plus',
+              'Upload image to canvas',
+              () => {
+                this.closePopover();
+                this.openInsertImageFilePicker();
+              },
+              false,
+              false,
+              'image'
+            );
             break;
           case 'shapes':
             makeMoreItem(
@@ -2259,7 +2337,10 @@ export class CloverCanvasEditor {
               'contrast',
               this.doc.adaptToTheme ? 'Theme ink: on' : 'Theme ink: off',
               () => {
-                this.commitDocumentChange({ ...this.doc, adaptToTheme: !this.doc.adaptToTheme });
+                const nextAdapt = !this.doc.adaptToTheme;
+                this.commitDocumentChange({ ...this.doc, adaptToTheme: nextAdapt });
+                this.updateThemeButton();
+                this.showSnapHint(nextAdapt ? 'Theme ink: on' : 'Theme ink: off');
                 this.renderMorePopover(el, anchorBtn);
               },
               this.doc.adaptToTheme
@@ -2290,7 +2371,23 @@ export class CloverCanvasEditor {
             break;
           case 'presets':
             for (const preset of this.settings.penPresets) {
-              makeMoreItem(actGrid, 'pen-tool', preset.label, () => {
+              const pLabel = `${preset.label} (${preset.size}px)`;
+              const pBtn = actGrid.createEl('button', {
+                cls: `cloverink-more-item ${this.activePresetId === preset.id ? 'is-active' : ''}`,
+                attr: {
+                  type: 'button',
+                  'aria-label': pLabel,
+                  'aria-pressed': String(this.activePresetId === preset.id),
+                },
+              });
+              const dot = pBtn.createSpan({ cls: 'cloverink-preset-dot' });
+              dot.setCssStyles({ backgroundColor: preset.color });
+              if (preset.tool === 'highlighter') {
+                dot.addClass('is-highlighter');
+              }
+              setTooltip(pBtn, pLabel, { delay: 450, placement: 'top' });
+              pBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
                 this.applyPenPreset(preset, true);
                 this.closePopover();
               });
@@ -2300,7 +2397,7 @@ export class CloverCanvasEditor {
             makeMoreItem(
               actGrid,
               'hand',
-              'Pan',
+              'Pan canvas',
               () => {
                 this.setActiveTool('pan');
                 this.closePopover();
@@ -2318,16 +2415,46 @@ export class CloverCanvasEditor {
                 this.penOnlyMode = !this.penOnlyMode;
                 this.updatePalmButton();
                 this.updateHud();
+                this.showSnapHint(this.penOnlyMode ? 'Stylus only: on' : 'Stylus only: off');
                 this.renderMorePopover(el, anchorBtn);
               },
-              this.penOnlyMode
+              this.penOnlyMode,
+              false,
+              'edit-3'
+            );
+            break;
+          case 'autoExpand':
+            makeMoreItem(
+              actGrid,
+              'unfold-vertical',
+              this.settings.autoExpandCanvas ? 'Auto-expand canvas: on' : 'Auto-expand canvas: off',
+              () => {
+                this.settings.autoExpandCanvas = !this.settings.autoExpandCanvas;
+                this.updateAutoExpandButton();
+                this.showSnapHint(
+                  this.settings.autoExpandCanvas ? 'Auto-expand: on' : 'Auto-expand: off'
+                );
+                void this.onSaveSettings?.();
+                this.renderMorePopover(el, anchorBtn);
+              },
+              this.settings.autoExpandCanvas,
+              false,
+              'arrow-up-down'
             );
             break;
           case 'ocr':
-            makeMoreItem(actGrid, 'scan-text', 'OCR / search', () => {
-              this.closePopover();
-              this.openOcrModal();
-            });
+            makeMoreItem(
+              actGrid,
+              'scan-text',
+              'OCR / text recognition',
+              () => {
+                this.closePopover();
+                this.openOcrModal();
+              },
+              false,
+              false,
+              'file-text'
+            );
             break;
           case 'fit':
             makeMoreItem(actGrid, 'scan', 'Fit view', () => {
@@ -2427,6 +2554,7 @@ export class CloverCanvasEditor {
       this.updateToolbarScrollControls();
     });
     this.resizeObserver.observe(this.canvasWrapEl);
+    this.resizeObserver.observe(this.toolbarEl);
 
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
