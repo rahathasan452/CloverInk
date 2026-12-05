@@ -22,7 +22,9 @@ import {
 import { HistoryManager } from '../engine/history';
 import {
   computeInitialInlineHeight,
+  computeInlineDocShrinkHeight,
   computeInlineVerticalExpansion,
+  computeInlineVerticalShrink,
   computeViewportOnWrapResize,
 } from '../engine/inlineLayout';
 import {
@@ -445,8 +447,50 @@ export class CloverCanvasEditor {
     }
   }
 
+  private getContentMaxY(doc: CloverInkDocument): number {
+    let maxY = 0;
+    for (const el of doc.elements) {
+      const b = getElementBoundsCached(el);
+      if (b.maxY > maxY) {
+        maxY = b.maxY;
+      }
+    }
+    return maxY;
+  }
+
+  private maybeAutoShrinkInlineHost(): void {
+    if (!this.inlineMode || this.doc.kind !== 'note' || !this.settings.autoExpandCanvas) {
+      return;
+    }
+    const hostRect = this.rootEl.getBoundingClientRect();
+    const wrapRect = this.canvasWrapEl.getBoundingClientRect();
+    if (hostRect.height <= 0 || wrapRect.height <= 0) return;
+
+    const contentMaxY = this.getContentMaxY(this.doc);
+    const contentBottomScreenY = contentMaxY > 0 ? this.offsetY + contentMaxY * this.scale : 0;
+    const nextHostH = computeInlineVerticalShrink(
+      hostRect.height,
+      wrapRect.height,
+      contentBottomScreenY
+    );
+    if (nextHostH === null) return;
+
+    if (nextHostH <= 380) {
+      this.inlineHeightAutoExpanded = false;
+    }
+    this.rootEl.setCssStyles({ height: `${nextHostH}px` });
+    this.syncCanvasSize();
+    this.requestRender();
+  }
+
   private commitDocumentChange(nextDoc: CloverInkDocument, expandedFor?: CloverElement): void {
-    const finalDoc = this.maybeAutoExpandCanvas(nextDoc, expandedFor);
+    let finalDoc = this.maybeAutoExpandCanvas(nextDoc, expandedFor);
+    if (this.inlineMode && finalDoc.kind === 'note' && this.settings.autoExpandCanvas && !expandedFor) {
+      const shrunkH = computeInlineDocShrinkHeight(finalDoc.height, this.getContentMaxY(finalDoc));
+      if (shrunkH < finalDoc.height) {
+        finalDoc = { ...finalDoc, height: shrunkH };
+      }
+    }
     this.doc = finalDoc;
     this.doc.updatedAt = Date.now();
     this.history.push(this.doc);
@@ -454,6 +498,12 @@ export class CloverCanvasEditor {
     this.updateUndoRedoButtons();
     if (expandedFor) {
       this.maybeAutoExpandInlineHost(getElementBounds(expandedFor).maxY);
+    } else if (this.inlineMode && this.doc.kind === 'note' && this.settings.autoExpandCanvas) {
+      const contentMaxY = this.getContentMaxY(this.doc);
+      if (contentMaxY > 0) {
+        this.maybeAutoExpandInlineHost(contentMaxY);
+      }
+      this.maybeAutoShrinkInlineHost();
     }
     this.requestRender();
   }
@@ -4212,6 +4262,11 @@ export class CloverCanvasEditor {
     this.updateSelectionBar();
     this.updateUndoRedoButtons();
     this.setDirty(true);
+    if (this.inlineMode && this.doc.kind === 'note' && this.settings.autoExpandCanvas) {
+      const maxY = this.getContentMaxY(this.doc);
+      if (maxY > 0) this.maybeAutoExpandInlineHost(maxY);
+      this.maybeAutoShrinkInlineHost();
+    }
     this.requestRender();
   }
 
@@ -4223,6 +4278,11 @@ export class CloverCanvasEditor {
     this.updateSelectionBar();
     this.updateUndoRedoButtons();
     this.setDirty(true);
+    if (this.inlineMode && this.doc.kind === 'note' && this.settings.autoExpandCanvas) {
+      const maxY = this.getContentMaxY(this.doc);
+      if (maxY > 0) this.maybeAutoExpandInlineHost(maxY);
+      this.maybeAutoShrinkInlineHost();
+    }
     this.requestRender();
   }
 

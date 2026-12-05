@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeInitialInlineHeight,
+  computeInlineDocShrinkHeight,
   computeInlineVerticalExpansion,
+  computeInlineVerticalShrink,
   computeViewportOnWrapResize,
 } from '../src/engine/inlineLayout';
 
@@ -77,5 +79,24 @@ describe('inlineLayout', () => {
         offsetY: 14,
       })
     ).toEqual({ action: 'shift-x', offsetX: 190, offsetY: 14 });
+  });
+
+  it('auto-shrinks inline document height and host height when content is erased', () => {
+    // Document height shrinks back to min 700 when canvas is cleared
+    expect(computeInlineDocShrinkHeight(1500, 0)).toBe(700);
+    // Shrinks in 400px steps while preserving 260px bottom buffer
+    expect(computeInlineDocShrinkHeight(1600, 620)).toBe(1200);
+    // Never shrinks below minDocHeight (700) or below existing content
+    expect(computeInlineDocShrinkHeight(700, 200)).toBe(700);
+    expect(computeInlineDocShrinkHeight(1200, 1100)).toBe(1200);
+
+    // Host height shrinks back to base 380 when empty (chromeHeight = 60)
+    expect(computeInlineVerticalShrink(740, 680, 0)).toBe(380);
+    // Shrinks partially leaving 140px bottom breathing room + 60px chrome below lowest element
+    expect(computeInlineVerticalShrink(920, 860, 420)).toBe(620);
+    // Ignores small (<60px) shrink deltas to avoid jitter
+    expect(computeInlineVerticalShrink(560, 500, 320)).toBeNull();
+    // Already at base height -> null
+    expect(computeInlineVerticalShrink(380, 320, 0)).toBeNull();
   });
 });
