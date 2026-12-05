@@ -90,12 +90,36 @@ describe('clipboardImage', () => {
     expect(isSamsungClipCaptureStub('clip_capture\nsecond line')).toBe(false);
   });
 
-  it('allows only local image URIs and rejects remote http(s) URLs', () => {
+  it('extracts Gboard-style File with size 0 metadata when arrayBuffer returns valid PNG bytes', async () => {
+    const pngBytes = b64ToBytes(TINY_PNG_B64);
+    const gboardFile = {
+      name: 'image.png',
+      type: 'image/png',
+      size: 0,
+      arrayBuffer: async () => pngBytes.buffer,
+    } as unknown as File;
+
+    const dt = {
+      types: ['Files'],
+      files: [gboardFile],
+      items: [{ kind: 'file', type: 'image/png', getAsFile: () => gboardFile }],
+      getData: () => '',
+    } as unknown as DataTransfer;
+
+    expect(hasPotentialClipboardImage(dt)).toBe(true);
+    const extracted = await extractImageFromDataTransfer(dt);
+    expect(extracted).not.toBeNull();
+    expect(extracted?.mimeType).toBe('image/png');
+    expect(extracted?.buffer.byteLength).toBe(pngBytes.byteLength);
+  });
+
+  it('allows only local image URIs including Capacitor content bridges and rejects remote http(s) URLs', () => {
     expect(isLocalImageUri(`data:image/png;base64,${TINY_PNG_B64}`)).toBe(true);
     expect(isLocalImageUri('blob:https://localhost/abc-123')).toBe(true);
     expect(isLocalImageUri('content://media/external/images/media/42')).toBe(true);
     expect(isLocalImageUri('file:///storage/emulated/0/Pictures/shot.png')).toBe(true);
     expect(isLocalImageUri('http://localhost/_capacitor_file_/storage/shot.png')).toBe(true);
+    expect(isLocalImageUri('http://localhost/_capacitor_content_/com.google.android.inputmethod/123')).toBe(true);
     expect(isLocalImageUri('https://example.com/pic.png')).toBe(false);
   });
 

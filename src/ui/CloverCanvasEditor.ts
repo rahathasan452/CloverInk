@@ -21,6 +21,11 @@ import {
 } from '../engine/geometry';
 import { HistoryManager } from '../engine/history';
 import {
+  computeInitialInlineHeight,
+  computeInlineVerticalExpansion,
+  computeViewportOnWrapResize,
+} from '../engine/inlineLayout';
+import {
   exportDocumentForOcrBase64,
   exportDocumentToRasterBuffer,
   getDocumentCanvasSize,
@@ -148,9 +153,16 @@ export class CloverCanvasEditor {
   private scale = 1;
   private offsetX = 0;
   private offsetY = 0;
+  private hasUserAdjustedViewport = false;
+  private inlineHeightAutoExpanded = false;
+  private lastWrapWidth = 0;
+  private lastWrapHeight = 0;
 
   // DOM refs
   private toolbarEl!: HTMLElement;
+  private toolbarTrackEl: HTMLElement | null = null;
+  private tbScrollLeftBtn: HTMLButtonElement | null = null;
+  private tbScrollRightBtn: HTMLButtonElement | null = null;
   private canvasWrapEl!: HTMLElement;
   private canvas!: HTMLCanvasElement;
   private ctx!: CanvasRenderingContext2D;
@@ -274,6 +286,27 @@ export class CloverCanvasEditor {
     this.attachEvents();
     this.fitToView();
     this.requestRender();
+    window.requestAnimationFrame(() => {
+      if (this.destroyed) return;
+      if (this.inlineMode && this.doc.kind === 'note') {
+        const hostWidth = this.rootEl.getBoundingClientRect().width;
+        const tbHeight = this.toolbarEl?.getBoundingClientRect().height || 48;
+        const initH = computeInitialInlineHeight(
+          this.doc.width,
+          this.doc.height,
+          hostWidth,
+          tbHeight + 16,
+          window.innerHeight || 800
+        );
+        if (initH !== 380) {
+          this.rootEl.setCssStyles({ height: `${initH}px` });
+        }
+      }
+      if (!this.hasUserAdjustedViewport) {
+        this.fitToView();
+      }
+      this.updateToolbarScrollControls();
+    });
     void ensureCloverFontsLoaded(() => {
       if (!this.destroyed) {
         this.requestRender();
@@ -322,10 +355,11 @@ export class CloverCanvasEditor {
     if (doc.kind === 'note') {
       let nextW = doc.width;
       let nextH = doc.height;
-      if (b.maxX > nextW - 100) {
+      const expandXThreshold = this.inlineMode ? 60 : 100;
+      if (b.maxX > nextW - expandXThreshold) {
         nextW = Math.ceil((b.maxX + 400) / 400) * 400;
       }
-      if (b.maxY > nextH - 100) {
+      if (b.maxY > nextH - 120) {
         nextH = Math.ceil((b.maxY + 400) / 400) * 400;
       }
       if (nextW !== doc.width || nextH !== doc.height) {
@@ -381,6 +415,37 @@ export class CloverCanvasEditor {
     };
   }
 
+  private maybeAutoExpandInlineHost(docMaxY: number): void {
+    if (!this.inlineMode || this.doc.kind !== 'note' || !this.settings.autoExpandCanvas) {
+      return;
+    }
+    const hostRect = this.rootEl.getBoundingClientRect();
+    const wrapRect = this.canvasWrapEl.getBoundingClientRect();
+    if (hostRect.height <= 0 || wrapRect.height <= 0) return;
+
+    const bottomScreenY = this.offsetY + docMaxY * this.scale;
+    const nextHostH = computeInlineVerticalExpansion(
+      hostRect.height,
+      wrapRect.height,
+      bottomScreenY
+    );
+    if (nextHostH === null) return;
+
+    this.inlineHeightAutoExpanded = true;
+    this.rootEl.setCssStyles({ height: `${nextHostH}px` });
+    this.syncCanvasSize();
+    this.requestRender();
+
+    const updatedHostRect = this.rootEl.getBoundingClientRect();
+    const overflowBottom = updatedHostRect.bottom - ((window.innerHeight || 800) - 24);
+    if (overflowBottom > 0) {
+      const scroller = this.findScrollableNoteContainer();
+      if (scroller) {
+        scroller.scrollTop += Math.min(overflowBottom, 200);
+      }
+    }
+  }
+
   private commitDocumentChange(nextDoc: CloverInkDocument, expandedFor?: CloverElement): void {
     const finalDoc = this.maybeAutoExpandCanvas(nextDoc, expandedFor);
     this.doc = finalDoc;
@@ -388,6 +453,9 @@ export class CloverCanvasEditor {
     this.history.push(this.doc);
     this.setDirty(true);
     this.updateUndoRedoButtons();
+    if (expandedFor) {
+      this.maybeAutoExpandInlineHost(getElementBounds(expandedFor).maxY);
+    }
     this.requestRender();
   }
 
@@ -614,7 +682,7 @@ export class CloverCanvasEditor {
     const onMove = (ev: PointerEvent) => {
       ev.preventDefault();
       ev.stopPropagation();
-      const nextH = Math.max(220, Math.min(850, startH + (ev.clientY - startY)));
+      const nextH = Math.max(220, Math.min(2400, startH + (ev.clientY - startY)));
       this.rootEl.setCssStyles({ height: `${nextH}px` });
     };
     const onUp = () => {
@@ -729,6 +797,48 @@ export class CloverCanvasEditor {
       this.attachToolbarDrag(dragHandle);
     }
 
+    this.tbScrollLeftBtn = tb.createEl('button', {
+      cls: 'cloverink-tb-scroll-btn is-left is-hidden',
+      attr: { type: 'button', 'aria-label': 'Scroll toolbar left' },
+    });
+    setIcon(this.tbScrollLeftBtn, 'chevron-left');
+
+    const track = tb.createDiv({ cls: 'cloverink-toolbar-track' });
+    this.toolbarTrackEl = track;
+    track.addEventListener(
+      'touchstart',
+      (e) => {
+        e.stopPropagation();
+      },
+      { passive: true }
+    );
+    track.addEventListener(
+      'touchmove',
+      (e) => {
+        e.stopPropagation();
+      },
+      { passive: true }
+    );
+    track.addEventListener(
+      'wheel',
+      (e) => {
+        if (track.scrollWidth > track.clientWidth + 2 && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault();
+          track.scrollLeft += e.deltaY;
+        }
+      },
+      { passive: false }
+    );
+    track.addEventListener('scroll', () => {
+      this.updateToolbarScrollControls();
+    });
+
+    this.tbScrollLeftBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const step = Math.max(120, Math.round(track.clientWidth * 0.65));
+      track.scrollBy({ left: -step, behavior: 'smooth' });
+    });
+
     const orderedItems = normalizeToolbarItems(this.settings.toolbarItems).filter((item) =>
       this.isToolbarItemApplicable(item.id)
     );
@@ -737,7 +847,7 @@ export class CloverCanvasEditor {
     let activeGroup: HTMLElement | null = null;
     const ensureMainGroup = (): HTMLElement => {
       if (!activeGroup) {
-        activeGroup = tb.createDiv({ cls: 'cloverink-btn-group' });
+        activeGroup = track.createDiv({ cls: 'cloverink-btn-group' });
       }
       return activeGroup;
     };
@@ -746,7 +856,7 @@ export class CloverCanvasEditor {
       switch (item.id) {
         case 'history': {
           activeGroup = null;
-          const histGroup = tb.createDiv({ cls: 'cloverink-btn-group' });
+          const histGroup = track.createDiv({ cls: 'cloverink-btn-group' });
           this.undoBtn = this.createToolBtn(histGroup, 'undo-2', 'Undo (Ctrl+Z or 2-finger tap)', () =>
             this.undo()
           );
@@ -757,7 +867,7 @@ export class CloverCanvasEditor {
         }
         case 'presets': {
           activeGroup = null;
-          const presetGroup = tb.createDiv({ cls: 'cloverink-btn-group cloverink-preset-group' });
+          const presetGroup = track.createDiv({ cls: 'cloverink-btn-group cloverink-preset-group' });
           for (const preset of this.settings.penPresets) {
             const pBtn = presetGroup.createEl('button', {
               cls: 'cloverink-btn cloverink-preset-btn',
@@ -1018,10 +1128,23 @@ export class CloverCanvasEditor {
       }
     }
 
+    this.tbScrollRightBtn = tb.createEl('button', {
+      cls: 'cloverink-tb-scroll-btn is-right is-hidden',
+      attr: { type: 'button', 'aria-label': 'Scroll toolbar right' },
+    });
+    setIcon(this.tbScrollRightBtn, 'chevron-right');
+    this.tbScrollRightBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const step = Math.max(120, Math.round(track.clientWidth * 0.65));
+      track.scrollBy({ left: step, behavior: 'smooth' });
+    });
+
+    const pinned = tb.createDiv({ cls: 'cloverink-toolbar-pinned' });
+
     // Overflow "More (...)" menu keeps toolbar strictly single-line
     const moreItems = orderedItems.filter((item) => !item.visible);
     if (moreItems.length > 0) {
-      const moreGroup = tb.createDiv({ cls: 'cloverink-btn-group' });
+      const moreGroup = pinned.createDiv({ cls: 'cloverink-btn-group' });
       this.createToolBtn(
         moreGroup,
         'more-horizontal',
@@ -1034,7 +1157,7 @@ export class CloverCanvasEditor {
     }
 
     // Save & Actions
-    const saveGroup = tb.createDiv({ cls: 'cloverink-btn-group cloverink-save-group' });
+    const saveGroup = pinned.createDiv({ cls: 'cloverink-btn-group cloverink-save-group' });
     this.saveBtn = saveGroup.createEl('button', {
       cls: 'cloverink-btn cloverink-save-btn mod-cta',
       attr: { 'aria-label': this.inlineMode ? 'Save and close inline canvas' : 'Save (Ctrl+S)', type: 'button' },
@@ -1082,6 +1205,19 @@ export class CloverCanvasEditor {
         }
       );
     }
+
+    window.requestAnimationFrame(() => this.updateToolbarScrollControls());
+  }
+
+  private updateToolbarScrollControls(): void {
+    const track = this.toolbarTrackEl;
+    if (!track || !this.toolbarEl) return;
+    const overflow = track.scrollWidth > track.clientWidth + 2;
+    const canLeft = overflow && track.scrollLeft > 2;
+    const canRight = overflow && track.scrollLeft + track.clientWidth < track.scrollWidth - 2;
+    this.toolbarEl.toggleClass('has-overflow', overflow);
+    this.tbScrollLeftBtn?.toggleClass('is-hidden', !canLeft);
+    this.tbScrollRightBtn?.toggleClass('is-hidden', !canRight);
   }
 
   private toggleToolbarCollapse(): void {
@@ -1128,6 +1264,10 @@ export class CloverCanvasEditor {
 
   private clampFloatingToolbar(): void {
     if (this.inlineMode || !this.toolbarEl) return;
+    if (!this.settings.toolbarFloatingPos) {
+      this.applyFloatingToolbarPosition();
+      return;
+    }
     const rootRect = this.rootEl.getBoundingClientRect();
     const tbRect = this.toolbarEl.getBoundingClientRect();
     if (rootRect.width <= 0 || rootRect.height <= 0) return;
@@ -1436,23 +1576,28 @@ export class CloverCanvasEditor {
     const rootRect = this.rootEl.getBoundingClientRect();
     const btnRect = anchorBtn.getBoundingClientRect();
     const popRect = this.popoverEl.getBoundingClientRect();
-    const popW = Math.max(240, popRect.width || 270);
+    const maxAvailW = Math.max(180, rootRect.width - 16);
+    const popW = Math.min(maxAvailW, Math.max(200, popRect.width || 260));
     const popH = popRect.height || 260;
     const left = Math.max(8, Math.min(rootRect.width - popW - 8, btnRect.left - rootRect.left));
     const spaceBelow = rootRect.bottom - btnRect.bottom;
     const spaceAbove = btnRect.top - rootRect.top;
+    const placeAbove = spaceBelow < popH + 16 && spaceAbove > spaceBelow;
+    const availH = Math.max(120, Math.floor((placeAbove ? spaceAbove : spaceBelow) - 16));
 
-    if (spaceBelow < popH + 16 && spaceAbove > spaceBelow) {
+    if (placeAbove) {
       this.popoverEl.setCssStyles({
         left: `${left}px`,
         top: 'auto',
         bottom: `${Math.max(8, rootRect.bottom - btnRect.top + 8)}px`,
+        maxHeight: `${availH}px`,
       });
     } else {
       this.popoverEl.setCssStyles({
         left: `${left}px`,
         bottom: 'auto',
         top: `${Math.max(8, btnRect.bottom - rootRect.top + 8)}px`,
+        maxHeight: `${availH}px`,
       });
     }
   }
@@ -2203,9 +2348,32 @@ export class CloverCanvasEditor {
 
   private attachEvents(): void {
     this.resizeObserver = new ResizeObserver(() => {
-      this.syncCanvasSize();
+      const rect = this.canvasWrapEl.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        this.syncCanvasSize();
+        const res = computeViewportOnWrapResize({
+          prevWidth: this.lastWrapWidth,
+          prevHeight: this.lastWrapHeight,
+          nextWidth: rect.width,
+          nextHeight: rect.height,
+          hasUserAdjustedViewport: this.hasUserAdjustedViewport,
+          inlineHeightAutoExpanded: this.inlineHeightAutoExpanded,
+          offsetX: this.offsetX,
+          offsetY: this.offsetY,
+        });
+        this.lastWrapWidth = rect.width;
+        this.lastWrapHeight = rect.height;
+        if (res.action === 'fit') {
+          this.fitToView();
+        } else if (res.action === 'shift-x') {
+          this.offsetX = res.offsetX;
+          this.requestRender();
+        } else {
+          this.requestRender();
+        }
+      }
       this.clampFloatingToolbar();
-      this.requestRender();
+      this.updateToolbarScrollControls();
     });
     this.resizeObserver.observe(this.canvasWrapEl);
 
@@ -2234,9 +2402,11 @@ export class CloverCanvasEditor {
 
     this.popoverEl.addEventListener('click', (e) => e.stopPropagation());
     this.rootEl.addEventListener('click', this.onRootClick);
+    this.rootEl.addEventListener('beforeinput', this.onRootBeforeInput, { capture: true });
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('paste', this.onWindowPaste);
+    window.addEventListener('resize', this.onWindowResize);
   }
 
   private renderInsertImagePopover(el: HTMLElement): void {
@@ -2341,21 +2511,25 @@ export class CloverCanvasEditor {
     this.updateSelectionBar();
   }
 
-  private onWindowPaste = (e: ClipboardEvent): void => {
-    if (!this.isEditorActiveForShortcuts()) return;
-    const tag = (e.target as { tagName?: string } | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    const target = e.target as HTMLElement | null;
-    if (target?.isContentEditable) return;
+  private handleCanvasClipboardDataTransfer(
+    dt: DataTransfer | null,
+    target: EventTarget | null,
+    prevent: () => void
+  ): boolean {
+    if (!this.isEditorActiveForShortcuts()) return false;
+    const tag = (target as { tagName?: string } | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return false;
+    const targetNode = target as Node | null;
+    const targetEl =
+      targetNode && targetNode.instanceOf(HTMLElement) ? targetNode : targetNode?.parentElement;
+    if (targetEl?.isContentEditable) return false;
 
-    const dt = e.clipboardData;
     const hasPotential = hasPotentialClipboardImage(dt);
     const snapshot = snapshotDataTransfer(dt);
     const isStub = !hasPotential && isSamsungClipCaptureStub(snapshot.plain);
-    if (!hasPotential && !isStub) return;
+    if (!hasPotential && !isStub) return false;
 
-    e.preventDefault();
-    e.stopPropagation();
+    prevent();
     void (async () => {
       const data =
         (hasPotential ? await extractImageFromSnapshot(snapshot) : null) ||
@@ -2367,7 +2541,7 @@ export class CloverCanvasEditor {
           app: this.app,
           openInEditor: false,
           initialMessage: isStub
-            ? 'Samsung Paste sent a text label instead of the screenshot image. Choose it from your keyboard clipboard bar or tap Choose image.'
+            ? 'Keyboard paste sent a text label instead of the screenshot image. Choose it from your keyboard clipboard bar or tap Choose image.'
             : undefined,
           onImageCaptured: async (captured) => {
             await this.insertImageBufferOnCanvas(captured.buffer, captured.mimeType);
@@ -2375,6 +2549,21 @@ export class CloverCanvasEditor {
         }).open();
       }
     })();
+    return true;
+  }
+
+  private onRootBeforeInput = (e: InputEvent): void => {
+    this.handleCanvasClipboardDataTransfer(e.dataTransfer, e.target, () => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+  };
+
+  private onWindowPaste = (e: ClipboardEvent): void => {
+    this.handleCanvasClipboardDataTransfer(e.clipboardData, e.target, () => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
   };
 
   private onPointerLeave = (): void => {
@@ -2389,6 +2578,13 @@ export class CloverCanvasEditor {
     if (target && !this.popoverEl.contains(target) && !this.toolbarEl.contains(target)) {
       this.closePopover();
     }
+  };
+
+  private onWindowResize = (): void => {
+    if (this.destroyed) return;
+    this.closePopover();
+    this.clampFloatingToolbar();
+    this.updateToolbarScrollControls();
   };
 
   private isEditorActiveForShortcuts(): boolean {
@@ -2493,10 +2689,16 @@ export class CloverCanvasEditor {
     const rect = this.canvasWrapEl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
+    this.hasUserAdjustedViewport = false;
+    this.lastWrapWidth = rect.width;
+    this.lastWrapHeight = rect.height;
+
     const docSize = getDocumentCanvasSize(this.doc);
-    const pad = this.inlineMode ? 12 : 28;
-    const scaleX = (rect.width - pad * 2) / docSize.width;
-    const scaleY = (rect.height - pad * 2) / docSize.height;
+    const pad = this.inlineMode
+      ? Math.min(10, Math.max(4, Math.floor(rect.width * 0.025)))
+      : Math.min(28, Math.max(8, Math.floor(rect.width * 0.04)));
+    const scaleX = Math.max(0.1, (rect.width - pad * 2) / docSize.width);
+    const scaleY = Math.max(0.1, (rect.height - pad * 2) / docSize.height);
     this.scale = Math.max(0.15, Math.min(3, Math.min(scaleX, scaleY)));
     this.offsetX = (rect.width - docSize.width * this.scale) / 2;
     this.offsetY = (rect.height - docSize.height * this.scale) / 2;
@@ -2525,6 +2727,7 @@ export class CloverCanvasEditor {
       const zoomFactor = e.deltaY < 0 ? 1.1 : 0.9;
       this.zoomAt(sx, sy, zoomFactor);
     } else {
+      this.hasUserAdjustedViewport = true;
       this.offsetX -= e.deltaX;
       this.offsetY -= e.deltaY;
       this.requestRender();
@@ -2532,6 +2735,7 @@ export class CloverCanvasEditor {
   };
 
   private zoomAt(screenX: number, screenY: number, factor: number): void {
+    this.hasUserAdjustedViewport = true;
     const nextScale = Math.max(0.1, Math.min(8, this.scale * factor));
     const ratio = nextScale / this.scale;
     this.offsetX = screenX - (screenX - this.offsetX) * ratio;
@@ -2964,6 +3168,7 @@ export class CloverCanvasEditor {
           y: (pts[0].y + pts[1].y) / 2,
         };
         if (this.lastPinchCenter) {
+          this.hasUserAdjustedViewport = true;
           this.offsetX += center.x - this.lastPinchCenter.x;
           this.offsetY += center.y - this.lastPinchCenter.y;
         }
@@ -2984,6 +3189,7 @@ export class CloverCanvasEditor {
           }
           this.lastPanScreen = { x: e.clientX, y: e.clientY };
         } else {
+          this.hasUserAdjustedViewport = true;
           this.offsetX += e.clientX - this.lastPanScreen.x;
           this.offsetY += e.clientY - this.lastPanScreen.y;
           this.lastPanScreen = { x: e.clientX, y: e.clientY };
@@ -2994,6 +3200,7 @@ export class CloverCanvasEditor {
     }
 
     if (this.isMousePanning && this.lastPanScreen) {
+      this.hasUserAdjustedViewport = true;
       this.offsetX += e.clientX - this.lastPanScreen.x;
       this.offsetY += e.clientY - this.lastPanScreen.y;
       this.lastPanScreen = { x: e.clientX, y: e.clientY };
@@ -3628,7 +3835,6 @@ export class CloverCanvasEditor {
   ): void {
     this.cleanupInlineTextEditor();
 
-    const wrapRect = this.canvasWrapEl.getBoundingClientRect();
     let fontSize = existing ? existing.fontSize : this.getDefaultTextFontSize();
     let fontWeight: 'normal' | 'bold' = existing?.fontWeight || 'normal';
     let fontStyle: 'normal' | 'italic' = existing?.fontStyle || 'normal';
@@ -3668,9 +3874,22 @@ export class CloverCanvasEditor {
     // Compact single-row floating format pill hovering neatly above the text cursor
     const bar = this.canvasWrapEl.createDiv({ cls: 'cloverink-direct-text-bar' });
     bar.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    bar.addEventListener('touchstart', (ev) => ev.stopPropagation(), { passive: true });
+    bar.addEventListener('touchmove', (ev) => ev.stopPropagation(), { passive: true });
+    bar.addEventListener(
+      'wheel',
+      (ev) => {
+        if (bar.scrollWidth > bar.clientWidth + 2 && Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+          ev.preventDefault();
+          bar.scrollLeft += ev.deltaY;
+        }
+      },
+      { passive: false }
+    );
     textarea.addEventListener('pointerdown', (ev) => ev.stopPropagation());
 
     const syncDirectTextStyle = () => {
+      const wrapRect = this.canvasWrapEl.getBoundingClientRect();
       const scaledFont = Math.max(12, fontSize * this.scale);
       const padX =
         (boxStyle === 'sticky' || boxStyle === 'callout' ? 12 : boxStyle === 'pill' ? 8 : 4) *
@@ -3719,14 +3938,24 @@ export class CloverCanvasEditor {
       const nextH = Math.max(Math.ceil(scaledFont * 1.3 + padY * 2), textarea.scrollHeight);
       textarea.setCssStyles({ height: `${nextH}px` });
 
+      if (
+        this.inlineMode &&
+        this.doc.kind === 'note' &&
+        wrapRect.height > 0 &&
+        screenY + nextH > wrapRect.height - 64
+      ) {
+        this.maybeAutoExpandInlineHost(docY + nextH / Math.max(0.2, this.scale));
+      }
+
+      const updatedWrap = this.canvasWrapEl.getBoundingClientRect();
       const barRect = bar.getBoundingClientRect();
-      const barW = barRect.width || 320;
+      const barW = Math.min(Math.max(160, updatedWrap.width - 16), barRect.width || 320);
       const barH = barRect.height || 38;
-      const barLeft = Math.max(8, Math.min(wrapRect.width - barW - 8, screenX));
+      const barLeft = Math.max(8, Math.min(updatedWrap.width - barW - 8, screenX));
       const barTop =
         screenY - barH - 10 >= 8
           ? screenY - barH - 10
-          : Math.min(wrapRect.height - barH - 8, screenY + nextH + 10);
+          : Math.min(updatedWrap.height - barH - 8, screenY + nextH + 10);
       bar.setCssStyles({
         left: `${Math.round(barLeft)}px`,
         top: `${Math.round(barTop)}px`,
@@ -4476,9 +4705,11 @@ export class CloverCanvasEditor {
     this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
     this.canvas.removeEventListener('wheel', this.onWheel);
     this.rootEl.removeEventListener('click', this.onRootClick);
+    this.rootEl.removeEventListener('beforeinput', this.onRootBeforeInput, { capture: true });
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('paste', this.onWindowPaste);
+    window.removeEventListener('resize', this.onWindowResize);
     this.cleanupInlineTextEditor();
     this.disposeImage?.();
   }

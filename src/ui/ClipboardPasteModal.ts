@@ -103,11 +103,11 @@ export class ClipboardPasteModal extends Modal {
 
     contentEl.createEl('h3', {
       text: this.opts.openInEditor
-        ? 'Paste clipboard image to annotate'
-        : 'Paste clipboard image into note',
+        ? 'Paste or pick image to annotate'
+        : 'Paste or pick image into note',
     });
     contentEl.createEl('p', {
-      text: 'Tap inside the box below, then tap the screenshot in your Samsung Keyboard / Gboard clipboard bar, long-press Paste, or press Ctrl+V.',
+      text: 'Tap inside the box below and choose a screenshot from your keyboard clipboard bar, or tap Choose image.',
       cls: 'cloverink-paste-desc',
     });
 
@@ -151,30 +151,6 @@ export class ClipboardPasteModal extends Modal {
 
     const footer = contentEl.createDiv({ cls: 'cloverink-ocr-footer' });
 
-    const retryBtn = footer.createEl('button', {
-      text: 'Read clipboard',
-      cls: 'mod-cta',
-      attr: { type: 'button' },
-    });
-    retryBtn.addEventListener('click', () => {
-      void (async () => {
-        retryBtn.disabled = true;
-        this.statusEl.setText('Reading clipboard...');
-        try {
-          const data = await readImageFromSystemClipboard();
-          if (data) {
-            await this.handleCaptured(data);
-            return;
-          }
-          this.statusEl.setText(
-            'Android WebView blocked direct clipboard read. Tap the box above and pick the screenshot from your keyboard clipboard bar, or tap Choose image.'
-          );
-        } finally {
-          retryBtn.disabled = false;
-        }
-      })();
-    });
-
     const fileInput = contentEl.createEl('input', {
       type: 'file',
       cls: 'cloverink-hidden-input',
@@ -191,6 +167,7 @@ export class ClipboardPasteModal extends Modal {
 
     const pickBtn = footer.createEl('button', {
       text: 'Choose image',
+      cls: 'mod-cta',
       attr: { type: 'button' },
     });
     pickBtn.addEventListener('click', () => {

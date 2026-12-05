@@ -189,6 +189,7 @@ export class ImageOverlayManager {
 
     if (imgEl) imgEl.addClass('cloverink-hidden-img');
     if (actionsEl) actionsEl.addClass('cloverink-hidden-img');
+    embedEl.addClass('cloverink-inline-active');
 
     const hostEl = embedEl.createDiv({ cls: 'cloverink-inline-host' });
     // Prevent CodeMirror / Obsidian embed handlers from stealing pointer/touch events
@@ -253,6 +254,7 @@ export class ImageOverlayManager {
     if (session.actionsEl) {
       session.actionsEl.removeClass('cloverink-hidden-img');
     }
+    embedEl.removeClass('cloverink-inline-active');
     this.activeInline.delete(embedEl);
   }
 

@@ -6,6 +6,8 @@ import {
   ClipboardImageData,
   extractImageFromSnapshot,
   hasPotentialClipboardImage,
+  imageElementToPngBuffer,
+  isLocalImageUri,
   isSamsungClipCaptureStub,
   readImageFromSystemClipboard,
   snapshotDataTransfer,
@@ -31,6 +33,7 @@ export default class CloverInkPlugin extends Plugin {
   settings: CloverInkSettings = { ...DEFAULT_SETTINGS };
   storage!: VaultStorageService;
   private overlayManager!: ImageOverlayManager;
+  private lastMobileImagePasteAt = 0;
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -232,39 +235,95 @@ export default class CloverInkPlugin extends Plugin {
         const isClipStub = !hasPotential && isSamsungClipCaptureStub(snapshot.plain);
         if (!hasPotential && !isClipStub) return;
 
+        if (Date.now() - this.lastMobileImagePasteAt < 350) {
+          evt.preventDefault();
+          return;
+        }
+        this.lastMobileImagePasteAt = Date.now();
         evt.preventDefault();
-        const sourceNotePath = info.file?.path;
-        void (async () => {
-          const data =
-            (hasPotential ? await extractImageFromSnapshot(snapshot) : null) ||
-            (await readImageFromSystemClipboard());
-          if (data) {
-            await this.saveAndInsertClipboardImage(data, editor, sourceNotePath, false);
-            return;
-          }
-          if (isClipStub) {
-            new ClipboardPasteModal({
-              app: this.app,
-              openInEditor: false,
-              initialMessage:
-                'Samsung Paste sent a text label instead of the screenshot image. Tap the box above and choose the screenshot from your Samsung Keyboard clipboard bar, or tap Choose image.',
-              fallbackText: snapshot.plain,
-              onImageCaptured: async (captured) => {
-                await this.saveAndInsertClipboardImage(captured, editor, sourceNotePath, false);
-              },
-              onInsertFallbackText: (text) => {
-                editor.replaceSelection(text);
-              },
-            }).open();
-            return;
-          }
-          if (snapshot.plain) {
-            editor.replaceSelection(snapshot.plain);
-          } else {
-            new Notice('Could not read pasted clipboard image.');
-          }
-        })();
+        void this.handleMobileDataTransferImage(snapshot, hasPotential, isClipStub, editor, info.file?.path);
       })
+    );
+
+    // Android Gboard / IME InputConnection.commitContent often fires beforeinput instead of paste
+    this.registerDomEvent(
+      document,
+      'beforeinput',
+      (evt: InputEvent) => {
+        if (evt.defaultPrevented || !Platform.isMobile || !this.settings.enableMobileClipboardPaste) {
+          return;
+        }
+        const targetNode = evt.target as Node | null;
+        const targetEl =
+          targetNode && targetNode.instanceOf(HTMLElement) ? targetNode : targetNode?.parentElement;
+        if (!targetEl) return;
+        if (
+          targetEl.closest('.cloverink-paste-zone') ||
+          targetEl.closest('.cloverink-direct-text-input') ||
+          targetEl.tagName === 'INPUT' ||
+          targetEl.tagName === 'TEXTAREA'
+        ) {
+          return;
+        }
+        const cmContent = targetEl.closest('.markdown-source-view .cm-content');
+        if (!cmContent || !cmContent.instanceOf(HTMLElement)) return;
+
+        const mdView = this.app.workspace.getActiveViewOfType(MarkdownView);
+        if (!mdView?.editor) return;
+        const editor = mdView.editor;
+        const sourceNotePath = mdView.file?.path;
+
+        const dt = evt.dataTransfer;
+        const hasPotential = hasPotentialClipboardImage(dt);
+        const snapshot = snapshotDataTransfer(dt);
+        const isClipStub = !hasPotential && isSamsungClipCaptureStub(snapshot.plain);
+
+        if (hasPotential || isClipStub) {
+          if (Date.now() - this.lastMobileImagePasteAt < 350) {
+            evt.preventDefault();
+            evt.stopPropagation();
+            return;
+          }
+          this.lastMobileImagePasteAt = Date.now();
+          evt.preventDefault();
+          evt.stopPropagation();
+          void this.handleMobileDataTransferImage(
+            snapshot,
+            hasPotential,
+            isClipStub,
+            editor,
+            sourceNotePath
+          );
+          return;
+        }
+
+        // Some Gboard versions inject a transient local <img> directly into .cm-content after beforeinput
+        const inputType = evt.inputType || '';
+        if (
+          inputType === 'insertFromPaste' ||
+          inputType === 'insertReplacementText' ||
+          inputType === 'insertContent' ||
+          inputType === 'insertFromDrop'
+        ) {
+          window.requestAnimationFrame(() => {
+            const imgs = cmContent.querySelectorAll('img');
+            for (const img of Array.from(imgs)) {
+              if (!img.instanceOf(HTMLImageElement)) continue;
+              if (img.closest('.image-embed') || img.closest('.cloverink-inline-host')) continue;
+              const src = img.getAttribute('src') || img.src || '';
+              if (!isLocalImageUri(src)) continue;
+              void imageElementToPngBuffer(img).then(async (data) => {
+                if (!data) return;
+                img.remove();
+                this.lastMobileImagePasteAt = Date.now();
+                await this.saveAndInsertClipboardImage(data, editor, sourceNotePath, false);
+              });
+              break;
+            }
+          });
+        }
+      },
+      { capture: true }
     );
 
     this.registerEvent(
@@ -350,6 +409,43 @@ export default class CloverInkPlugin extends Plugin {
       },
     });
     await this.app.workspace.revealLeaf(leaf);
+  }
+
+  private async handleMobileDataTransferImage(
+    snapshot: ReturnType<typeof snapshotDataTransfer>,
+    hasPotential: boolean,
+    isClipStub: boolean,
+    editor: Editor,
+    sourceNotePath?: string
+  ): Promise<void> {
+    const data =
+      (hasPotential ? await extractImageFromSnapshot(snapshot) : null) ||
+      (await readImageFromSystemClipboard());
+    if (data) {
+      await this.saveAndInsertClipboardImage(data, editor, sourceNotePath, false);
+      return;
+    }
+    if (isClipStub) {
+      new ClipboardPasteModal({
+        app: this.app,
+        openInEditor: false,
+        initialMessage:
+          'Keyboard paste sent a text label instead of the screenshot image. Tap the box above and choose the screenshot from your keyboard clipboard bar, or tap Choose image.',
+        fallbackText: snapshot.plain,
+        onImageCaptured: async (captured) => {
+          await this.saveAndInsertClipboardImage(captured, editor, sourceNotePath, false);
+        },
+        onInsertFallbackText: (text) => {
+          editor.replaceSelection(text);
+        },
+      }).open();
+      return;
+    }
+    if (snapshot.plain) {
+      editor.replaceSelection(snapshot.plain);
+    } else {
+      new Notice('Could not read pasted clipboard image.');
+    }
   }
 
   private async saveAndInsertClipboardImage(

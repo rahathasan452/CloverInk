@@ -146,7 +146,7 @@ export function isLocalImageUri(uri: string): boolean {
   if (/^blob:/i.test(trimmed)) return true;
   if (/^content:\/\//i.test(trimmed)) return true;
   if (/^file:\/\//i.test(trimmed)) return true;
-  if (/^(?:https?:\/\/localhost(?::\d+)?)?\/_capacitor_file_/i.test(trimmed)) return true;
+  if (/^(?:https?:\/\/localhost(?::\d+)?)?\/_capacitor_(?:file|content)_/i.test(trimmed)) return true;
   return false;
 }
 
@@ -344,7 +344,7 @@ export async function loadImageFromLocalUri(uri: string): Promise<ClipboardImage
   }
 
   const candidates: string[] = [];
-  if (/^file:\/\//i.test(trimmed)) {
+  if (/^(?:file|content):\/\//i.test(trimmed)) {
     const convert = getCapacitorBridge()?.convertFileSrc;
     if (typeof convert === 'function') {
       try {
@@ -370,9 +370,9 @@ export async function extractImageFromSnapshot(
 ): Promise<ClipboardImageData | null> {
   for (const entry of snapshot.files) {
     const f = entry.file;
-    if (f.size === 0) continue;
     try {
       const buffer = await f.arrayBuffer();
+      if (buffer.byteLength === 0) continue;
       const detectedMime =
         (f.type.startsWith('image/') ? f.type : null) ||
         (entry.hintMime.startsWith('image/') ? entry.hintMime : null) ||
