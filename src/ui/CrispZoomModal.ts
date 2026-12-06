@@ -1,6 +1,10 @@
 import { App, Modal, Notice, TFile, setIcon, setTooltip } from 'obsidian';
 import { ensureCloverFontsLoaded } from '../engine/fonts';
-import { getDocumentCanvasSize, renderDocumentToCanvas } from '../engine/renderer';
+import {
+  ensureDocumentImagesLoaded,
+  getDocumentCanvasSize,
+  renderDocumentToCanvas,
+} from '../engine/renderer';
 import type CloverInkPlugin from '../main';
 import { CloverInkDocument } from '../types';
 
@@ -22,6 +26,8 @@ export class CrispZoomModal extends Modal {
   private canvas!: HTMLCanvasElement;
   private ctx!: CanvasRenderingContext2D;
   private zoomLabelBtn!: HTMLButtonElement;
+  private statusEl: HTMLElement | null = null;
+  private fitFallbackTimer: number | null = null;
 
   private scale = 1;
   private offsetX = 0;
@@ -57,6 +63,10 @@ export class CrispZoomModal extends Modal {
     const root = this.contentEl.createDiv({ cls: 'cloverink-zoom-root' });
     this.wrapEl = root.createDiv({ cls: 'cloverink-zoom-canvas-wrap' });
     this.canvas = this.wrapEl.createEl('canvas', { cls: 'cloverink-zoom-canvas' });
+    this.statusEl = this.wrapEl.createDiv({
+      cls: 'cloverink-zoom-status',
+      text: 'Loading crisp view…',
+    });
     const ctx = this.canvas.getContext('2d');
     if (!ctx) {
       new Notice('Could not initialize zoom canvas.');
@@ -74,15 +84,28 @@ export class CrispZoomModal extends Modal {
         loaded.dispose();
         return;
       }
+      await ensureDocumentImagesLoaded(loaded.doc);
+      if (this.destroyed) {
+        loaded.dispose();
+        return;
+      }
       this.doc = loaded.doc;
       this.baseImage = loaded.baseImage;
       this.disposeLoaded = loaded.dispose;
+      this.statusEl?.remove();
+      this.statusEl = null;
 
       window.requestAnimationFrame(() => {
         if (!this.destroyed) {
           this.fitToView();
         }
       });
+      this.fitFallbackTimer = window.setTimeout(() => {
+        this.fitFallbackTimer = null;
+        if (!this.destroyed && !this.hasFitted) {
+          this.fitToView();
+        }
+      }, 80);
 
       void ensureCloverFontsLoaded(() => {
         if (!this.destroyed) {
@@ -227,7 +250,11 @@ export class CrispZoomModal extends Modal {
   }
 
   private zoomByCenter(factor: number): void {
-    const rect = this.canvas.getBoundingClientRect();
+    const wrapRect = this.wrapEl.getBoundingClientRect();
+    const rect =
+      wrapRect.width > 0 && wrapRect.height > 0
+        ? wrapRect
+        : this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     this.zoomAt(rect.width / 2, rect.height / 2, factor);
   }
@@ -382,7 +409,7 @@ export class CrispZoomModal extends Modal {
     const isDarkTheme = document.body.classList.contains('theme-dark');
 
     renderDocumentToCanvas(ctx, this.doc, this.baseImage, {
-      darkModePreview: isDarkTheme && !hasImages,
+      darkModePreview: isDarkTheme && this.doc.adaptToTheme && !hasImages,
       showPaperGrid: this.doc.kind === 'note',
       viewportScale: this.scale,
       onAssetReady: () => this.requestRender(),
@@ -392,6 +419,11 @@ export class CrispZoomModal extends Modal {
 
   onClose(): void {
     this.destroyed = true;
+    if (this.fitFallbackTimer !== null) {
+      window.clearTimeout(this.fitFallbackTimer);
+      this.fitFallbackTimer = null;
+    }
+    this.statusEl = null;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     window.removeEventListener('keydown', this.onKeyDown);

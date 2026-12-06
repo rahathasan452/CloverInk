@@ -7,6 +7,8 @@
 }
 
 .modal.cloverink-modal-container {
+  display: flex;
+  flex-direction: column;
   width: 92vw;
   max-width: 1400px;
   height: 90vh;
@@ -15,7 +17,22 @@
   overflow: hidden;
 }
 
+.modal.cloverink-zoom-modal {
+  width: 94vw;
+  max-width: 96vw;
+  height: 92vh;
+  max-height: 92vh;
+}
+
+.modal.cloverink-modal-container .modal-header {
+  display: none;
+}
+
 .modal.cloverink-modal-container .modal-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   height: 100%;
   padding: 0;
   margin: 0;
@@ -859,11 +876,16 @@
   position: absolute;
   top: 8px;
   right: 8px;
-  z-index: 10;
+  z-index: 30;
   display: inline-flex;
   gap: 6px;
   opacity: 0;
+  pointer-events: auto;
   transition: opacity 150ms ease;
+}
+
+.markdown-source-view .cm-embed-block .cloverink-img-actions {
+  right: 40px;
 }
 
 .cloverink-embed-host:hover .cloverink-img-actions,
@@ -883,7 +905,18 @@
   background: rgba(15, 23, 42, 0.8);
   color: #f8fafc;
   border: 1px solid rgba(255, 255, 255, 0.18);
+  pointer-events: auto;
   cursor: pointer;
+}
+
+.cloverink-img-btn svg.svg-icon {
+  width: 15px;
+  height: 15px;
+  min-width: 15px;
+  min-height: 15px;
+  flex: 0 0 auto;
+  display: block;
+  pointer-events: none;
 }
 
 .cloverink-embed-host .cloverink-hidden-img,
@@ -1013,6 +1046,17 @@ body.theme-dark img.cloverink-adaptive-svg {
   height: 100%;
   touch-action: none;
   cursor: grab;
+}
+
+.cloverink-zoom-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 13px;
+  pointer-events: none;
 }
 
 .cloverink-zoom-canvas:active {

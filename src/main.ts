@@ -23,6 +23,7 @@ import {
 } from './types';
 import { CloverInkModal } from './ui/CloverInkModal';
 import { CloverInkView, VIEW_TYPE_CLOVERINK } from './ui/CloverInkView';
+import { CrispZoomModal } from './ui/CrispZoomModal';
 import { ImageOverlayManager } from './ui/ImageOverlayManager';
 import { OcrResultModal } from './ui/OcrResultModal';
 
@@ -99,6 +100,21 @@ export default class CloverInkPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: 'crisp-zoom-active-image',
+      name: 'Crisp zoom view for active image',
+      checkCallback: (checking) => {
+        const active = this.app.workspace.getActiveFile();
+        if (!active || !ANNOTATABLE_EXTS.has(active.extension.toLowerCase())) {
+          return false;
+        }
+        if (!checking) {
+          this.openCrispZoomViewer(active);
+        }
+        return true;
+      },
+    });
+
+    this.addCommand({
       id: 'run-ocr-active-file',
       name: 'Run handwriting OCR on active image or note',
       checkCallback: (checking) => {
@@ -133,6 +149,14 @@ export default class CloverInkPlugin extends Plugin {
               .setIcon('pen-tool')
               .onClick(() => {
                 void this.openCloverEditor(file, this.app.workspace.getActiveFile()?.path);
+              });
+          });
+          menu.addItem((item) => {
+            item
+              .setTitle('Crisp zoom view')
+              .setIcon('zoom-in')
+              .onClick(() => {
+                this.openCrispZoomViewer(file, this.app.workspace.getActiveFile()?.path);
               });
           });
         } else if (file instanceof TFile && file.extension.toLowerCase() === 'md') {
@@ -174,6 +198,14 @@ export default class CloverInkPlugin extends Plugin {
                 .setIcon('pen-tool')
                 .onClick(() => {
                   void this.openCloverEditor(linkedFile, sourcePath);
+                });
+            });
+            menu.addItem((item) => {
+              item
+                .setTitle('CloverInk: Crisp zoom view')
+                .setIcon('zoom-in')
+                .onClick(() => {
+                  this.openCrispZoomViewer(linkedFile, sourcePath);
                 });
             });
           }
@@ -382,6 +414,13 @@ export default class CloverInkPlugin extends Plugin {
       },
     });
     await this.app.workspace.revealLeaf(leaf);
+  }
+
+  openCrispZoomViewer(file: TFile, sourceNotePath?: string): void {
+    const latestFile = this.app.vault.getFileByPath(file.path) || file;
+    window.setTimeout(() => {
+      new CrispZoomModal(this.app, this, latestFile, sourceNotePath).open();
+    }, 0);
   }
 
   private async handleMobileDataTransferImage(

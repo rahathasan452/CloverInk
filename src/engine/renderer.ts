@@ -87,6 +87,14 @@ function getOrLoadEmbeddedImage(
       embeddedImageCache.clear();
     }
     embeddedImageCache.set(dataUrl, img);
+  } else if (img && !img.complete && onAssetReady) {
+    img.addEventListener(
+      'load',
+      () => {
+        onAssetReady();
+      },
+      { once: true }
+    );
   }
   return img || null;
 }
@@ -862,7 +870,7 @@ export function computeRasterExportScale(params: RasterExportScaleParams): numbe
   return Math.max(1, Math.round(clamped * 100) / 100);
 }
 
-async function ensureDocumentImagesLoaded(doc: CloverInkDocument): Promise<void> {
+export async function ensureDocumentImagesLoaded(doc: CloverInkDocument): Promise<void> {
   const tasks: Promise<void>[] = [];
   for (const el of doc.elements) {
     if (el.type !== 'image' || !el.dataUrl) continue;

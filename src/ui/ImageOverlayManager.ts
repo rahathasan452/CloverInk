@@ -2,7 +2,6 @@ import { App, MarkdownPostProcessorContext, TFile, setIcon, setTooltip } from 'o
 import type CloverInkPlugin from '../main';
 import { isAdaptiveCloverSvg } from '../storage/svgCodec';
 import { CloverCanvasEditor } from './CloverCanvasEditor';
-import { CrispZoomModal } from './CrispZoomModal';
 
 const SUPPORTED_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg']);
 
@@ -21,6 +20,8 @@ export class ImageOverlayManager {
   private activeInline = new Map<HTMLElement, ActiveInlineSession>();
   private observer: MutationObserver | null = null;
   private scanTimer: number | null = null;
+  private readonly instanceId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  private buttonHandlers = new WeakMap<HTMLElement, () => void>();
 
   constructor(app: App, plugin: CloverInkPlugin) {
     this.app = app;
@@ -57,14 +58,7 @@ export class ImageOverlayManager {
         if (needsScan) break;
       }
       if (!needsScan) return;
-
-      if (this.scanTimer !== null) {
-        window.clearTimeout(this.scanTimer);
-      }
-      this.scanTimer = window.setTimeout(() => {
-        this.scanTimer = null;
-        this.scanWorkspaceEmbeds();
-      }, 180);
+      this.scheduleScan();
     });
 
     this.observer.observe(document.body, {
@@ -72,13 +66,126 @@ export class ImageOverlayManager {
       subtree: true,
     });
 
+    this.registerCaptureEvents();
+
+    this.plugin.registerEvent(
+      this.app.workspace.on('active-leaf-change', () => this.scheduleScan())
+    );
+    this.plugin.registerEvent(
+      this.app.workspace.on('layout-change', () => this.scheduleScan())
+    );
+
     this.scanWorkspaceEmbeds();
+  }
+
+  private scheduleScan(): void {
+    if (this.scanTimer !== null) {
+      window.clearTimeout(this.scanTimer);
+    }
+    this.scanTimer = window.setTimeout(() => {
+      this.scanTimer = null;
+      this.scanWorkspaceEmbeds();
+    }, 180);
+  }
+
+  private getTargetElement(target: EventTarget | null): Element | null {
+    if (!target || typeof target !== 'object') return null;
+    if ('closest' in target && typeof (target as Element).closest === 'function') {
+      return target as Element;
+    }
+    if ('parentElement' in target) {
+      return (target as Node).parentElement;
+    }
+    return null;
+  }
+
+  private registerCaptureEvents(): void {
+    const stopInActions = (e: Event, preventDefault = false) => {
+      const targetEl = this.getTargetElement(e.target);
+      if (targetEl?.closest('.cloverink-img-actions')) {
+        if (preventDefault) {
+          e.preventDefault();
+        }
+        e.stopPropagation();
+      }
+    };
+
+    this.plugin.registerDomEvent(
+      document,
+      'pointerdown',
+      (e) => stopInActions(e),
+      { capture: true }
+    );
+    this.plugin.registerDomEvent(
+      document,
+      'mousedown',
+      (e) => stopInActions(e, true),
+      { capture: true }
+    );
+    this.plugin.registerDomEvent(
+      document,
+      'pointerup',
+      (e) => stopInActions(e),
+      { capture: true }
+    );
+    this.plugin.registerDomEvent(
+      document,
+      'mouseup',
+      (e) => stopInActions(e),
+      { capture: true }
+    );
+    this.plugin.registerDomEvent(
+      document,
+      'dblclick',
+      (e) => stopInActions(e, true),
+      { capture: true }
+    );
+    this.plugin.registerDomEvent(
+      document,
+      'click',
+      (e) => {
+        const targetEl = this.getTargetElement(e.target);
+        const btn = targetEl?.closest('.cloverink-img-btn');
+        if (!btn || !btn.instanceOf(HTMLElement)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+
+        const handler = this.buttonHandlers.get(btn);
+        if (handler) {
+          handler();
+          return;
+        }
+
+        const embedEl = btn.closest('.image-embed, .cloverink-embed-host');
+        if (!embedEl || !embedEl.instanceOf(HTMLElement)) return;
+        const sourcePath = this.app.workspace.getActiveFile()?.path || '';
+        const srcAttr = embedEl.getAttribute('src') || '';
+        const imgEl = embedEl.querySelector('img');
+        const resolved =
+          this.resolveImageFile(srcAttr, sourcePath) ||
+          (imgEl ? this.resolveImageFile(imgEl.getAttribute('alt') || '', sourcePath) : null);
+        if (!resolved) return;
+
+        const action = btn.getAttribute('data-cloverink-action');
+        if (action === 'inline') {
+          void this.openInlineEditor(embedEl, resolved, sourcePath);
+        } else if (action === 'zoom') {
+          this.plugin.openCrispZoomViewer(resolved, sourcePath);
+        } else if (action === 'expand') {
+          void this.plugin.openCloverEditor(resolved, sourcePath);
+        }
+      },
+      { capture: true }
+    );
   }
 
   private scanWorkspaceEmbeds(): void {
     const activeFile = this.app.workspace.getActiveFile();
     const sourcePath = activeFile?.path || '';
-    const embeds = document.querySelectorAll('.markdown-source-view .image-embed');
+    const embeds = document.querySelectorAll(
+      '.markdown-source-view .image-embed, .markdown-preview-view .image-embed, .canvas-node .image-embed'
+    );
     embeds.forEach((embedEl) => {
       if (embedEl.instanceOf(HTMLElement)) {
         void this.enhanceEmbedElement(embedEl, sourcePath);
@@ -130,17 +237,18 @@ export class ImageOverlayManager {
     }
 
     embedEl.addClass('cloverink-embed-host');
-    if (embedEl.querySelector('.cloverink-img-actions')) {
+    const existing = embedEl.querySelector('.cloverink-img-actions');
+    if (existing && existing.getAttribute('data-cloverink-instance') === this.instanceId) {
       return;
     }
+    if (existing) {
+      embedEl.querySelectorAll('.cloverink-img-actions').forEach((node) => node.remove());
+    }
 
-    const actions = embedEl.createDiv({ cls: 'cloverink-img-actions' });
-    actions.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
+    const actions = embedEl.createDiv({
+      cls: 'cloverink-img-actions',
+      attr: { 'data-cloverink-instance': this.instanceId },
     });
-    actions.addEventListener('pointerdown', (e) => e.stopPropagation());
-    actions.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
 
     const resolveLatestFile = () => this.app.vault.getFileByPath(file.path) || file;
 
@@ -149,14 +257,12 @@ export class ImageOverlayManager {
       attr: {
         type: 'button',
         'aria-label': 'Draw inline in note',
+        'data-cloverink-action': 'inline',
       },
     });
     setIcon(inlineBtn, 'pen-tool');
     inlineBtn.createSpan({ text: 'Draw' });
-    inlineBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      e.stopImmediatePropagation();
+    this.buttonHandlers.set(inlineBtn, () => {
       void this.openInlineEditor(
         embedEl,
         resolveLatestFile(),
@@ -169,6 +275,7 @@ export class ImageOverlayManager {
       attr: {
         type: 'button',
         'aria-label': 'Crisp zoom view',
+        'data-cloverink-action': 'zoom',
       },
     });
     setIcon(zoomBtn, 'zoom-in');
@@ -176,16 +283,11 @@ export class ImageOverlayManager {
       setIcon(zoomBtn, 'search');
     }
     setTooltip(zoomBtn, 'Crisp zoom view', { delay: 400, placement: 'top' });
-    zoomBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      e.stopImmediatePropagation();
-      new CrispZoomModal(
-        this.app,
-        this.plugin,
+    this.buttonHandlers.set(zoomBtn, () => {
+      this.plugin.openCrispZoomViewer(
         resolveLatestFile(),
         sourcePath || this.app.workspace.getActiveFile()?.path
-      ).open();
+      );
     });
 
     const expandTitle =
@@ -197,14 +299,12 @@ export class ImageOverlayManager {
       attr: {
         type: 'button',
         'aria-label': expandTitle,
+        'data-cloverink-action': 'expand',
       },
     });
     setIcon(expandBtn, 'maximize-2');
     setTooltip(expandBtn, expandTitle, { delay: 400, placement: 'top' });
-    expandBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      e.stopImmediatePropagation();
+    this.buttonHandlers.set(expandBtn, () => {
       void this.plugin.openCloverEditor(
         resolveLatestFile(),
         sourcePath || this.app.workspace.getActiveFile()?.path
@@ -391,5 +491,12 @@ export class ImageOverlayManager {
       window.clearTimeout(this.scanTimer);
       this.scanTimer = null;
     }
+    document.querySelectorAll('.cloverink-img-actions').forEach((actionsEl) => {
+      const parent = actionsEl.parentElement;
+      actionsEl.remove();
+      if (parent && parent.instanceOf(HTMLElement)) {
+        parent.removeClass('cloverink-embed-host');
+      }
+    });
   }
 }
