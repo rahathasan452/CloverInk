@@ -100,6 +100,8 @@ function drawEmbeddedImage(
   if (!img || !img.complete || (img.naturalWidth || img.width) <= 0) return;
 
   ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   if (el.rotation) {
     const cx = el.x + el.width / 2;
     const cy = el.y + el.height / 2;
@@ -421,8 +423,12 @@ function drawTransformedBaseImage(
   const flipX = doc.flipX ? -1 : 1;
   const flipY = doc.flipY ? -1 : 1;
 
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   if (rot === 0 && flipX === 1 && flipY === 1) {
     ctx.drawImage(baseImage, doc.margins.left, doc.margins.top, doc.width, doc.height);
+    ctx.restore();
     return;
   }
 
@@ -431,7 +437,6 @@ function drawTransformedBaseImage(
   const drawW = rot === 90 || rot === 270 ? doc.height : doc.width;
   const drawH = rot === 90 || rot === 270 ? doc.width : doc.height;
 
-  ctx.save();
   ctx.translate(cx, cy);
   if (rot !== 0) {
     ctx.rotate((rot * Math.PI) / 180);
@@ -800,25 +805,139 @@ export function renderDocumentToCanvas(
   ctx.restore();
 }
 
+export interface RasterExportScaleParams {
+  fullWidth: number;
+  fullHeight: number;
+  docWidth: number;
+  docHeight: number;
+  imageSizes: Array<{
+    docWidth: number;
+    docHeight: number;
+    naturalWidth: number;
+    naturalHeight: number;
+  }>;
+  baseNaturalSize?: { width: number; height: number } | null;
+  maxDimension?: number;
+  maxScale?: number;
+}
+
+/**
+ * Computes an export pixel multiplier (>= 1) when overlaid/pasted ImageElements
+ * or the base image contain finer native resolution than their 1x canvas box,
+ * preventing saved PNGs from crushing crisp pasted screenshots.
+ */
+export function computeRasterExportScale(params: RasterExportScaleParams): number {
+  const maxDim = params.maxDimension ?? 4096;
+  const maxScale = params.maxScale ?? 4;
+  const largestSide = Math.max(1, params.fullWidth, params.fullHeight);
+  const dimCap = largestSide < maxDim ? maxDim / largestSide : 1;
+
+  let needed = 1;
+  for (const img of params.imageSizes) {
+    if (img.docWidth > 0 && img.docHeight > 0 && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      const ratio = Math.max(img.naturalWidth / img.docWidth, img.naturalHeight / img.docHeight);
+      if (ratio > 1.05 && ratio > needed) {
+        needed = ratio;
+      }
+    }
+  }
+
+  if (
+    params.baseNaturalSize &&
+    params.docWidth > 0 &&
+    params.docHeight > 0 &&
+    params.baseNaturalSize.width > 0 &&
+    params.baseNaturalSize.height > 0
+  ) {
+    const baseRatio = Math.max(
+      params.baseNaturalSize.width / params.docWidth,
+      params.baseNaturalSize.height / params.docHeight
+    );
+    if (baseRatio > 1.05 && baseRatio > needed) {
+      needed = baseRatio;
+    }
+  }
+
+  const clamped = Math.min(maxScale, dimCap, Math.max(1, needed));
+  return Math.max(1, Math.round(clamped * 100) / 100);
+}
+
+async function ensureDocumentImagesLoaded(doc: CloverInkDocument): Promise<void> {
+  const tasks: Promise<void>[] = [];
+  for (const el of doc.elements) {
+    if (el.type !== 'image' || !el.dataUrl) continue;
+    const img = getOrLoadEmbeddedImage(el.dataUrl);
+    if (!img || img.complete) continue;
+    tasks.push(
+      new Promise<void>((resolve) => {
+        const done = () => resolve();
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+        window.setTimeout(done, 2500);
+      })
+    );
+  }
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
+  }
+}
+
 export async function exportDocumentToRasterBuffer(
   doc: CloverInkDocument,
   baseImage: HTMLImageElement | null,
   mimeType: 'image/png' | 'image/jpeg' | 'image/webp' = 'image/png'
 ): Promise<ArrayBuffer> {
+  await ensureDocumentImagesLoaded(doc);
+
   const fullSize = getDocumentCanvasSize(doc);
+  const imageSizes: RasterExportScaleParams['imageSizes'] = [];
+  for (const el of doc.elements) {
+    if (el.type !== 'image') continue;
+    const loadedImg = embeddedImageCache.get(el.dataUrl);
+    const natW = loadedImg?.naturalWidth || loadedImg?.width || 0;
+    const natH = loadedImg?.naturalHeight || loadedImg?.height || 0;
+    if (natW > 0 && natH > 0) {
+      imageSizes.push({
+        docWidth: el.width,
+        docHeight: el.height,
+        naturalWidth: natW,
+        naturalHeight: natH,
+      });
+    }
+  }
+
+  const exportScale = computeRasterExportScale({
+    fullWidth: fullSize.width,
+    fullHeight: fullSize.height,
+    docWidth: doc.width,
+    docHeight: doc.height,
+    imageSizes,
+    baseNaturalSize: baseImage
+      ? {
+          width: baseImage.naturalWidth || baseImage.width,
+          height: baseImage.naturalHeight || baseImage.height,
+        }
+      : null,
+  });
+
   const fullCanvas = createEl('canvas');
-  fullCanvas.width = fullSize.width;
-  fullCanvas.height = fullSize.height;
+  fullCanvas.width = Math.max(1, Math.round(fullSize.width * exportScale));
+  fullCanvas.height = Math.max(1, Math.round(fullSize.height * exportScale));
 
   const fullCtx = fullCanvas.getContext('2d');
   if (!fullCtx) {
     throw new Error('Could not acquire 2D canvas context for export.');
   }
 
+  fullCtx.imageSmoothingEnabled = true;
+  fullCtx.imageSmoothingQuality = 'high';
+  fullCtx.save();
+  fullCtx.scale(exportScale, exportScale);
   renderDocumentToCanvas(fullCtx, doc, baseImage, {
     darkModePreview: false,
     showPaperGrid: false,
   });
+  fullCtx.restore();
 
   let outCanvas = fullCanvas;
   if (doc.crop && doc.crop.width > 4 && doc.crop.height > 4) {
@@ -827,18 +946,24 @@ export async function exportDocumentToRasterBuffer(
     const cw = Math.min(fullSize.width - cx, Math.round(doc.crop.width));
     const ch = Math.min(fullSize.height - cy, Math.round(doc.crop.height));
     if (cw > 2 && ch > 2) {
+      const sx = Math.round(cx * exportScale);
+      const sy = Math.round(cy * exportScale);
+      const sw = Math.max(2, Math.min(fullCanvas.width - sx, Math.round(cw * exportScale)));
+      const sh = Math.max(2, Math.min(fullCanvas.height - sy, Math.round(ch * exportScale)));
       outCanvas = createEl('canvas');
-      outCanvas.width = cw;
-      outCanvas.height = ch;
+      outCanvas.width = sw;
+      outCanvas.height = sh;
       const cropCtx = outCanvas.getContext('2d');
       if (cropCtx) {
-        cropCtx.drawImage(fullCanvas, cx, cy, cw, ch, 0, 0, cw, ch);
+        cropCtx.imageSmoothingEnabled = true;
+        cropCtx.imageSmoothingQuality = 'high';
+        cropCtx.drawImage(fullCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
       }
     }
   }
 
   const blob = await new Promise<Blob | null>((resolve) =>
-    outCanvas.toBlob(resolve, mimeType, mimeType === 'image/png' ? undefined : 0.92)
+    outCanvas.toBlob(resolve, mimeType, mimeType === 'image/png' ? undefined : 0.94)
   );
   if (!blob) {
     throw new Error('Failed to encode exported image.');

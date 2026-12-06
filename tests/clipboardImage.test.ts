@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  arrayBufferToBase64,
   detectImageMimeFromBytes,
   extractImageFromDataTransfer,
   extractImageUriFromHtml,
@@ -111,6 +112,11 @@ describe('clipboardImage', () => {
     expect(extracted).not.toBeNull();
     expect(extracted?.mimeType).toBe('image/png');
     expect(extracted?.buffer.byteLength).toBe(pngBytes.byteLength);
+  });
+
+  it('encodes raw image ArrayBuffer to base64 losslessly for passthrough data URLs', () => {
+    const raw = b64ToBytes(TINY_PNG_B64);
+    expect(arrayBufferToBase64(raw.buffer)).toBe(TINY_PNG_B64);
   });
 
   it('allows only local image URIs including Capacitor content bridges and rejects remote http(s) URLs', () => {

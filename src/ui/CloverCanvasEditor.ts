@@ -2609,17 +2609,18 @@ export class CloverCanvasEditor {
   }
 
   private async insertImageBufferOnCanvas(buffer: ArrayBuffer, mimeType: string): Promise<void> {
-    const payload = await prepareEmbeddedImagePayload(buffer, mimeType, 1600);
+    const payload = await prepareEmbeddedImagePayload(buffer, mimeType, 3200);
     if (!payload) {
       new Notice('Could not decode image.');
       return;
     }
 
     const wrapRect = this.canvasWrapEl.getBoundingClientRect();
+    const docSize = getDocumentCanvasSize(this.doc);
     const viewW = (wrapRect.width || 600) / Math.max(0.2, this.scale);
     const viewH = (wrapRect.height || 400) / Math.max(0.2, this.scale);
-    const maxTargetW = Math.max(160, viewW * 0.58);
-    const maxTargetH = Math.max(120, viewH * 0.58);
+    const maxTargetW = Math.min(docSize.width * 0.88, Math.max(180, viewW * 0.65, docSize.width * 0.45));
+    const maxTargetH = Math.min(docSize.height * 0.88, Math.max(140, viewH * 0.65, docSize.height * 0.45));
     const fitRatio = Math.min(1, maxTargetW / payload.width, maxTargetH / payload.height);
     const w = Math.max(48, Math.round(payload.width * fitRatio));
     const h = Math.max(48, Math.round(payload.height * fitRatio));

@@ -305,6 +305,8 @@ export async function imageElementToPngBuffer(
   if (!ctx) return null;
 
   try {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, w, h);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
     if (!blob) return null;
@@ -483,18 +485,38 @@ export async function readImageFromSystemClipboard(): Promise<ClipboardImageData
   return null;
 }
 
+const PASSTHROUGH_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+
+export function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 8192;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
 /**
  * Decodes an image buffer into natural dimensions and returns a self-contained
- * data URL (downscaled to maxDimension if huge so saved SVG/PNG files stay snappy).
+ * data URL, preserving original crisp bytes whenever within maxDimension and
+ * using high-quality resampling only for huge images (> maxDimension).
  */
 export async function prepareEmbeddedImagePayload(
   buffer: ArrayBuffer,
   mimeType: string,
-  maxDimension = 1600
+  maxDimension = 3200
 ): Promise<{ dataUrl: string; width: number; height: number } | null> {
   if (typeof window === 'undefined' || typeof createEl !== 'function') return null;
 
-  const blob = new Blob([buffer], { type: mimeType || 'image/png' });
+  const normalizedMime = (mimeType || 'image/png').toLowerCase();
+  const blob = new Blob([buffer], { type: normalizedMime });
   const objUrl = URL.createObjectURL(blob);
   try {
     const img = createEl('img');
@@ -512,6 +534,14 @@ export async function prepareEmbeddedImagePayload(
     if (natW <= 0 || natH <= 0) return null;
 
     const maxSide = Math.max(natW, natH);
+    if (maxSide <= maxDimension && PASSTHROUGH_IMAGE_MIMES.has(normalizedMime)) {
+      return {
+        dataUrl: `data:${normalizedMime};base64,${arrayBufferToBase64(buffer)}`,
+        width: natW,
+        height: natH,
+      };
+    }
+
     const ratio = maxSide > maxDimension ? maxDimension / maxSide : 1;
     const outW = Math.max(1, Math.round(natW * ratio));
     const outH = Math.max(1, Math.round(natH * ratio));
@@ -521,6 +551,8 @@ export async function prepareEmbeddedImagePayload(
     canvas.height = outH;
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, outW, outH);
 
     return {
