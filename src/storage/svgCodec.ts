@@ -7,6 +7,7 @@ import {
 } from '../engine/geometry';
 import {
   BadgeElement,
+  CloverElement,
   CloverInkDocument,
   ImageElement,
   PaperTemplate,
@@ -16,6 +17,154 @@ import {
   TextElement,
   TextFontFamily,
 } from '../types';
+
+/**
+ * Decodes intrinsic pixel dimensions from base64 image data URLs (PNG, GIF, WebP, JPEG)
+ * without requiring DOM Image decoding so SVG export knows how crisp an embedded raster is.
+ */
+export function getDataUrlImageDimensions(
+  dataUrl: string
+): { width: number; height: number } | null {
+  const m = dataUrl.match(/^data:image\/(png|jpe?g|gif|webp)(?:;[^;,]*)*;base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!m) return null;
+
+  const kind = m[1].toLowerCase();
+  const cleanB64 = m[2].replace(/\s+/g, '');
+  // Inspect full payload only for JPEG (SOF markers may follow EXIF metadata); others use fixed header bytes
+  const prefixChars = kind === 'jpeg' || kind === 'jpg' ? cleanB64.length : Math.min(cleanB64.length, 128);
+  const alignedLen = prefixChars - (prefixChars % 4);
+  if (alignedLen < 8) return null;
+
+  let bytes: Uint8Array;
+  try {
+    const bin = atob(cleanB64.slice(0, alignedLen));
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+  } catch {
+    return null;
+  }
+
+  // PNG: signature(8) + IHDR len(4) + 'IHDR'(4) + width(4 BE) + height(4 BE)
+  if (
+    kind === 'png' &&
+    bytes.length >= 24 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    const width = ((bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]) >>> 0;
+    const height = ((bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]) >>> 0;
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+
+  // GIF: signature(6) + width(2 LE) + height(2 LE)
+  if (kind === 'gif' && bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
+    const width = bytes[6] | (bytes[7] << 8);
+    const height = bytes[8] | (bytes[9] << 8);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+
+  // WebP: RIFF....WEBP + chunk ('VP8X', 'VP8L', or 'VP8 ')
+  if (
+    kind === 'webp' &&
+    bytes.length >= 30 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46
+  ) {
+    const chunk = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+    if (chunk === 'VP8X' && bytes.length >= 30) {
+      const width = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+      const height = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (chunk === 'VP8L' && bytes.length >= 25 && bytes[20] === 0x2f) {
+      const b0 = bytes[21];
+      const b1 = bytes[22];
+      const b2 = bytes[23];
+      const b3 = bytes[24];
+      const width = 1 + (b0 | ((b1 & 0x3f) << 8));
+      const height = 1 + (((b1 & 0xc0) >> 6) | (b2 << 2) | ((b3 & 0x0f) << 10));
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (chunk === 'VP8 ' && bytes.length >= 30 && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
+      const width = (bytes[26] | (bytes[27] << 8)) & 0x3fff;
+      const height = (bytes[28] | (bytes[29] << 8)) & 0x3fff;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+  }
+
+  // JPEG: scan segments for SOF0/SOF1/SOF2 (0xC0..0xC2)
+  if ((kind === 'jpeg' || kind === 'jpg') && bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let i = 2;
+    while (i + 3 < bytes.length) {
+      if (bytes[i] !== 0xff) {
+        i++;
+        continue;
+      }
+      while (i < bytes.length && bytes[i] === 0xff) i++;
+      if (i >= bytes.length) break;
+      const marker = bytes[i++];
+      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
+        continue;
+      }
+      if (i + 1 >= bytes.length) break;
+      const segLen = (bytes[i] << 8) | bytes[i + 1];
+      if ((marker === 0xc0 || marker === 0xc1 || marker === 0xc2) && i + 7 < bytes.length) {
+        const height = (bytes[i + 3] << 8) | bytes[i + 4];
+        const width = (bytes[i + 5] << 8) | bytes[i + 6];
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+      if (segLen < 2) break;
+      i += segLen;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Scales SVG intrinsic width/height (while preserving viewBox) whenever embedded images are present
+ * so Chromium/Obsidian caches a high-DPI bitmap when viewing or zooming the saved SVG in <img>.
+ */
+export function computeSvgImagePixelScale(
+  vbWidth: number,
+  vbHeight: number,
+  elements: CloverElement[],
+  maxOutputDim = 6144,
+  maxScale = 4
+): number {
+  let hasImages = false;
+  let needed = 1;
+
+  for (const el of elements) {
+    if (el.type !== 'image') continue;
+    hasImages = true;
+    const nat =
+      el.naturalWidth && el.naturalHeight && el.naturalWidth > 0 && el.naturalHeight > 0
+        ? { width: el.naturalWidth, height: el.naturalHeight }
+        : getDataUrlImageDimensions(el.dataUrl);
+    if (nat && el.width > 0 && el.height > 0) {
+      const ratio = Math.max(nat.width / el.width, nat.height / el.height);
+      if (ratio > needed) {
+        needed = ratio;
+      }
+    }
+  }
+
+  if (!hasImages) {
+    return 1;
+  }
+
+  const maxSide = Math.max(1, vbWidth, vbHeight);
+  const dimCap = maxSide < maxOutputDim ? maxOutputDim / maxSide : 1;
+  const desired = Math.min(maxScale, dimCap, Math.max(2, needed));
+  return Math.max(1, Math.round(desired * 100) / 100);
+}
 
 function escapeXml(str: string): string {
   return str
@@ -324,11 +473,14 @@ export function serializeDocumentToSvg(doc: CloverInkDocument): string {
 
   const hasEmbeddedImages = doc.elements.some((el) => el.type === 'image');
   const adaptiveAttr = doc.adaptToTheme && !hasEmbeddedImages ? '1' : '0';
+  const pixelScale = computeSvgImagePixelScale(vb.width, vb.height, doc.elements);
+  const outWidth = Math.round(vb.width * pixelScale);
+  const outHeight = Math.round(vb.height * pixelScale);
   const metadataJson = escapeCdata(JSON.stringify(doc));
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb.minX} ${vb.minY} ${vb.width} ${vb.height}" width="${vb.width}" height="${vb.height}" data-cloverink="1" data-adaptive-theme="${adaptiveAttr}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb.minX} ${vb.minY} ${vb.width} ${vb.height}" width="${outWidth}" height="${outHeight}" data-cloverink="1" data-adaptive-theme="${adaptiveAttr}">`,
     `<metadata id="cloverink-data"><![CDATA[${metadataJson}]]></metadata>`,
     defsSvg,
     bg,

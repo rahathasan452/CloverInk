@@ -247,6 +247,8 @@ export interface ImageElement {
   y: number;
   width: number;
   height: number;
+  naturalWidth?: number;
+  naturalHeight?: number;
   dataUrl: string;
   rotation?: number;
 }

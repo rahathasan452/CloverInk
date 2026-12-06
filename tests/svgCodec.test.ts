@@ -1,10 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeSvgImagePixelScale,
+  getDataUrlImageDimensions,
   isAdaptiveCloverSvg,
   parseCloverDataFromSvg,
   serializeDocumentToSvg,
 } from '../src/storage/svgCodec';
 import { createEmptyDocument } from '../src/types';
+
+function makePngHeaderDataUrl(w: number, h: number): string {
+  const bytes = new Uint8Array(24);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 0);
+  const dv = new DataView(bytes.buffer);
+  dv.setUint32(16, w, false);
+  dv.setUint32(20, h, false);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return `data:image/png;base64,${btoa(bin)}`;
+}
 
 describe('svgCodec', () => {
   it('round-trips a full handwritten note with CDATA edge cases', () => {
@@ -237,5 +250,28 @@ describe('svgCodec', () => {
     expect(svg).toContain('<image x="100" y="120" width="240" height="160"');
     expect(svg).toContain('transform="rotate(45.00 220.0 200.0)"');
     expect(svg).toContain('data-adaptive-theme="0"');
+  });
+
+  it('decodes base64 PNG dimensions and emits high-DPI SVG width/height for sharp zoom on pasted images', () => {
+    const dataUrl = makePngHeaderDataUrl(1600, 900);
+    expect(getDataUrlImageDimensions(dataUrl)).toEqual({ width: 1600, height: 900 });
+
+    const doc = createEmptyDocument('note', 1200, 700, true);
+    doc.elements.push({
+      id: 'hd-img',
+      type: 'image',
+      x: 50,
+      y: 60,
+      width: 500,
+      height: 280,
+      dataUrl,
+    });
+
+    const scale = computeSvgImagePixelScale(548, 328, doc.elements);
+    expect(scale).toBeCloseTo(3.21, 1);
+
+    const svg = serializeDocumentToSvg(doc);
+    expect(svg).toContain('viewBox="26 36 548 328"');
+    expect(svg).toContain(`width="${Math.round(548 * scale)}" height="${Math.round(328 * scale)}"`);
   });
 });

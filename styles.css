@@ -850,6 +850,11 @@
   position: relative;
 }
 
+.cloverink-embed-host img {
+  max-width: 100%;
+  height: auto;
+}
+
 .cloverink-img-actions {
   position: absolute;
   top: 8px;

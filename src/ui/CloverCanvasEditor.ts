@@ -2664,6 +2664,8 @@ export class CloverCanvasEditor {
       y: Math.round(centerDoc.y - h / 2),
       width: w,
       height: h,
+      naturalWidth: payload.width,
+      naturalHeight: payload.height,
       dataUrl: payload.dataUrl,
       rotation: 0,
     };
