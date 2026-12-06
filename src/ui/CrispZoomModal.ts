@@ -1,4 +1,4 @@
-import { App, Modal, TFile, setIcon, setTooltip } from 'obsidian';
+import { App, Modal, Notice, TFile, setIcon, setTooltip } from 'obsidian';
 import { ensureCloverFontsLoaded } from '../engine/fonts';
 import { getDocumentCanvasSize, renderDocumentToCanvas } from '../engine/renderer';
 import type CloverInkPlugin from '../main';
@@ -28,6 +28,7 @@ export class CrispZoomModal extends Modal {
   private offsetY = 0;
   private rafPending = false;
   private destroyed = false;
+  private hasFitted = false;
 
   private isPanning = false;
   private lastPan: { x: number; y: number } | null = null;
@@ -48,7 +49,9 @@ export class CrispZoomModal extends Modal {
 
   async onOpen(): Promise<void> {
     this.destroyed = false;
-    this.modalEl.addClass('cloverink-modal-container', 'cloverink-zoom-modal');
+    this.hasFitted = false;
+    this.modalEl.addClass('cloverink-modal-container');
+    this.modalEl.addClass('cloverink-zoom-modal');
     this.contentEl.empty();
 
     const root = this.contentEl.createDiv({ cls: 'cloverink-zoom-root' });
@@ -56,6 +59,7 @@ export class CrispZoomModal extends Modal {
     this.canvas = this.wrapEl.createEl('canvas', { cls: 'cloverink-zoom-canvas' });
     const ctx = this.canvas.getContext('2d');
     if (!ctx) {
+      new Notice('Could not initialize zoom canvas.');
       this.close();
       return;
     }
@@ -85,7 +89,10 @@ export class CrispZoomModal extends Modal {
           this.requestRender();
         }
       });
-    } catch {
+    } catch (err) {
+      new Notice(
+        `Failed to open crisp zoom view: ${err instanceof Error ? err.message : String(err)}`
+      );
       this.close();
     }
   }
@@ -154,8 +161,12 @@ export class CrispZoomModal extends Modal {
 
   private attachEvents(): void {
     this.resizeObserver = new ResizeObserver(() => {
-      this.syncCanvasSize();
-      this.requestRender();
+      if (!this.hasFitted && this.doc) {
+        this.fitToView();
+      } else {
+        this.syncCanvasSize();
+        this.requestRender();
+      }
     });
     this.resizeObserver.observe(this.wrapEl);
 
@@ -193,6 +204,7 @@ export class CrispZoomModal extends Modal {
     const rect = this.wrapEl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
+    this.hasFitted = true;
     const size = getDocumentCanvasSize(this.doc);
     const pad = 20;
     const scaleX = Math.max(0.1, (rect.width - pad * 2) / size.width);
@@ -371,7 +383,7 @@ export class CrispZoomModal extends Modal {
 
     renderDocumentToCanvas(ctx, this.doc, this.baseImage, {
       darkModePreview: isDarkTheme && !hasImages,
-      showPaperGrid: this.doc.kind === 'note' && Boolean(this.doc.exportTemplate),
+      showPaperGrid: this.doc.kind === 'note',
       viewportScale: this.scale,
       onAssetReady: () => this.requestRender(),
     });

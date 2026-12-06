@@ -1,4 +1,4 @@
-import { App, MarkdownPostProcessorContext, TFile, setIcon } from 'obsidian';
+import { App, MarkdownPostProcessorContext, TFile, setIcon, setTooltip } from 'obsidian';
 import type CloverInkPlugin from '../main';
 import { isAdaptiveCloverSvg } from '../storage/svgCodec';
 import { CloverCanvasEditor } from './CloverCanvasEditor';
@@ -135,6 +135,14 @@ export class ImageOverlayManager {
     }
 
     const actions = embedEl.createDiv({ cls: 'cloverink-img-actions' });
+    actions.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    actions.addEventListener('pointerdown', (e) => e.stopPropagation());
+    actions.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+
+    const resolveLatestFile = () => this.app.vault.getFileByPath(file.path) || file;
 
     const inlineBtn = actions.createEl('button', {
       cls: 'cloverink-img-btn',
@@ -148,9 +156,10 @@ export class ImageOverlayManager {
     inlineBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      e.stopImmediatePropagation();
       void this.openInlineEditor(
         embedEl,
-        file,
+        resolveLatestFile(),
         sourcePath || this.app.workspace.getActiveFile()?.path
       );
     });
@@ -163,13 +172,18 @@ export class ImageOverlayManager {
       },
     });
     setIcon(zoomBtn, 'zoom-in');
+    if (!zoomBtn.querySelector('svg')) {
+      setIcon(zoomBtn, 'search');
+    }
+    setTooltip(zoomBtn, 'Crisp zoom view', { delay: 400, placement: 'top' });
     zoomBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      e.stopImmediatePropagation();
       new CrispZoomModal(
         this.app,
         this.plugin,
-        file,
+        resolveLatestFile(),
         sourcePath || this.app.workspace.getActiveFile()?.path
       ).open();
     });
@@ -186,11 +200,13 @@ export class ImageOverlayManager {
       },
     });
     setIcon(expandBtn, 'maximize-2');
+    setTooltip(expandBtn, expandTitle, { delay: 400, placement: 'top' });
     expandBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      e.stopImmediatePropagation();
       void this.plugin.openCloverEditor(
-        file,
+        resolveLatestFile(),
         sourcePath || this.app.workspace.getActiveFile()?.path
       );
     });
