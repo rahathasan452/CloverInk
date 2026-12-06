@@ -19,7 +19,7 @@ export class CrispZoomModal extends Modal {
   private file: TFile;
   private sourceNotePath?: string;
 
-  private doc: CloverInkDocument | null = null;
+  private cloverDoc: CloverInkDocument | null = null;
   private baseImage: HTMLImageElement | null = null;
   private disposeLoaded: (() => void) | null = null;
 
@@ -91,7 +91,7 @@ export class CrispZoomModal extends Modal {
         loaded.dispose();
         return;
       }
-      this.doc = loaded.doc;
+      this.cloverDoc = loaded.doc;
       this.baseImage = loaded.baseImage;
       this.disposeLoaded = loaded.dispose;
       this.statusEl?.remove();
@@ -186,7 +186,7 @@ export class CrispZoomModal extends Modal {
 
   private attachEvents(): void {
     this.resizeObserver = new ResizeObserver(() => {
-      if (!this.hasFitted && this.doc) {
+      if (!this.hasFitted && this.cloverDoc) {
         this.fitToView();
       } else {
         this.syncCanvasSize();
@@ -224,18 +224,18 @@ export class CrispZoomModal extends Modal {
   }
 
   private fitToView(): void {
-    if (!this.doc) return;
+    if (!this.cloverDoc) return;
     this.syncCanvasSize();
     const rect = this.wrapEl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
     this.hasFitted = true;
-    const size = getDocumentCanvasSize(this.doc);
+    const size = getDocumentCanvasSize(this.cloverDoc);
     let minX = 0;
     let minY = 0;
     let maxX = size.width;
     let maxY = size.height;
-    for (const el of this.doc.elements) {
+    for (const el of this.cloverDoc.elements) {
       const b = getElementBounds(el);
       if (b.minX < minX) minX = b.minX;
       if (b.minY < minY) minY = b.minY;
@@ -404,7 +404,7 @@ export class CrispZoomModal extends Modal {
   }
 
   private render(): void {
-    if (!this.doc) return;
+    if (!this.cloverDoc) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     const ctx = this.ctx;
     ctx.save();
@@ -420,12 +420,12 @@ export class CrispZoomModal extends Modal {
       this.offsetY * dpr
     );
 
-    const hasImages = this.doc.elements.some((el) => el.type === 'image');
+    const hasImages = this.cloverDoc.elements.some((el) => el.type === 'image');
     const isDarkTheme = document.body.classList.contains('theme-dark');
 
-    renderDocumentToCanvas(ctx, this.doc, this.baseImage, {
-      darkModePreview: isDarkTheme && this.doc.adaptToTheme && !hasImages,
-      showPaperGrid: this.doc.kind === 'note',
+    renderDocumentToCanvas(ctx, this.cloverDoc, this.baseImage, {
+      darkModePreview: isDarkTheme && this.cloverDoc.adaptToTheme && !hasImages,
+      showPaperGrid: this.cloverDoc.kind === 'note',
       viewportScale: this.scale,
       onAssetReady: () => this.requestRender(),
     });
@@ -444,7 +444,7 @@ export class CrispZoomModal extends Modal {
     window.removeEventListener('keydown', this.onKeyDown);
     this.disposeLoaded?.();
     this.disposeLoaded = null;
-    this.doc = null;
+    this.cloverDoc = null;
     this.baseImage = null;
     this.contentEl.empty();
   }
