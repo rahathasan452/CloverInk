@@ -4,6 +4,7 @@ import {
   computeInlineDocShrinkHeight,
   computeInlineVerticalExpansion,
   computeInlineVerticalShrink,
+  computeNoteCanvasAutoExpand,
   computeViewportOnWrapResize,
 } from '../src/engine/inlineLayout';
 
@@ -98,5 +99,36 @@ describe('inlineLayout', () => {
     expect(computeInlineVerticalShrink(560, 500, 320)).toBeNull();
     // Already at base height -> null
     expect(computeInlineVerticalShrink(380, 320, 0)).toBeNull();
+  });
+
+  it('auto-expands note canvas on all 4 sides when elements extend outside edges', () => {
+    // Fully inside bounds -> null
+    expect(
+      computeNoteCanvasAutoExpand({
+        docWidth: 1200,
+        docHeight: 900,
+        minX: 120,
+        minY: 120,
+        maxX: 900,
+        maxY: 700,
+      })
+    ).toBeNull();
+
+    // Pasted/dragged images extending past left, top, right, and bottom
+    const res = computeNoteCanvasAutoExpand({
+      docWidth: 1200,
+      docHeight: 900,
+      minX: -220,
+      minY: -40,
+      maxX: 1450,
+      maxY: 1050,
+      edgePad: 80,
+      step: 240,
+    });
+    expect(res).not.toBeNull();
+    expect(res!.addLeft).toBeGreaterThanOrEqual(300);
+    expect(res!.addTop).toBeGreaterThanOrEqual(120);
+    expect(res!.nextWidth).toBeGreaterThanOrEqual(1450 + res!.addLeft + 80);
+    expect(res!.nextHeight).toBeGreaterThanOrEqual(1050 + res!.addTop + 80);
   });
 });

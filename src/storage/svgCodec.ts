@@ -201,11 +201,15 @@ function renderRedactSvg(el: RedactElement): string {
 }
 
 function renderImageSvg(el: ImageElement): string {
-  const cx = el.x + el.width / 2;
-  const cy = el.y + el.height / 2;
+  const x = Math.round(el.x);
+  const y = Math.round(el.y);
+  const w = Math.max(1, Math.round(el.width));
+  const h = Math.max(1, Math.round(el.height));
+  const cx = x + w / 2;
+  const cy = y + h / 2;
   const deg = el.rotation ? (el.rotation * 180) / Math.PI : 0;
   const rotAttr = deg ? ` transform="rotate(${deg.toFixed(2)} ${cx.toFixed(1)} ${cy.toFixed(1)})"` : '';
-  return `<image x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" href="${escapeXml(el.dataUrl)}" preserveAspectRatio="none"${rotAttr}/>`;
+  return `<image x="${x}" y="${y}" width="${w}" height="${h}" href="${escapeXml(el.dataUrl)}" preserveAspectRatio="none"${rotAttr}/>`;
 }
 
 function renderPaperTemplateSvg(
@@ -318,11 +322,13 @@ export function serializeDocumentToSvg(doc: CloverInkDocument): string {
   }
   const defsSvg = defsParts.length > 0 ? `<defs>${defsParts.join('')}</defs>` : '';
 
+  const hasEmbeddedImages = doc.elements.some((el) => el.type === 'image');
+  const adaptiveAttr = doc.adaptToTheme && !hasEmbeddedImages ? '1' : '0';
   const metadataJson = escapeCdata(JSON.stringify(doc));
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb.minX} ${vb.minY} ${vb.width} ${vb.height}" width="${vb.width}" height="${vb.height}" data-cloverink="1" data-adaptive-theme="${doc.adaptToTheme ? '1' : '0'}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb.minX} ${vb.minY} ${vb.width} ${vb.height}" width="${vb.width}" height="${vb.height}" data-cloverink="1" data-adaptive-theme="${adaptiveAttr}">`,
     `<metadata id="cloverink-data"><![CDATA[${metadataJson}]]></metadata>`,
     defsSvg,
     bg,

@@ -10,6 +10,66 @@ export interface InlineVerticalShrinkOptions {
   shrinkThreshold?: number;
 }
 
+export interface NoteCanvasAutoExpandParams {
+  docWidth: number;
+  docHeight: number;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  edgePad?: number;
+  step?: number;
+}
+
+export interface NoteCanvasAutoExpandResult {
+  addLeft: number;
+  addTop: number;
+  nextWidth: number;
+  nextHeight: number;
+}
+
+/**
+ * Computes 4-sided auto-expansion for note canvases so pasting, dragging,
+ * resizing, or drawing past any edge (left, top, right, bottom) grows the
+ * canvas smoothly around all elements.
+ */
+export function computeNoteCanvasAutoExpand(
+  params: NoteCanvasAutoExpandParams
+): NoteCanvasAutoExpandResult | null {
+  const edgePad = params.edgePad ?? 64;
+  const step = params.step ?? 240;
+
+  const addLeft =
+    params.minX < edgePad ? Math.ceil((edgePad - params.minX) / step) * step : 0;
+  const addTop =
+    params.minY < edgePad ? Math.ceil((edgePad - params.minY) / step) * step : 0;
+
+  const shiftedMaxX = params.maxX + addLeft;
+  const shiftedMaxY = params.maxY + addTop;
+  const baseWidth = params.docWidth + addLeft;
+  const baseHeight = params.docHeight + addTop;
+
+  const addRight =
+    shiftedMaxX > baseWidth - edgePad
+      ? Math.ceil((shiftedMaxX - (baseWidth - edgePad)) / step) * step
+      : 0;
+  const addBottom =
+    shiftedMaxY > baseHeight - edgePad
+      ? Math.ceil((shiftedMaxY - (baseHeight - edgePad)) / step) * step
+      : 0;
+
+  if (addLeft === 0 && addTop === 0 && addRight === 0 && addBottom === 0) {
+    return null;
+  }
+
+  return {
+    addLeft,
+    addTop,
+    nextWidth: baseWidth + addRight,
+    nextHeight: baseHeight + addBottom,
+  };
+}
+
 export interface WrapResizeParams {
   prevWidth: number;
   prevHeight: number;

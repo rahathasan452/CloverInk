@@ -236,5 +236,6 @@ describe('svgCodec', () => {
     expect(svg).toContain('<circle ');
     expect(svg).toContain('<image x="100" y="120" width="240" height="160"');
     expect(svg).toContain('transform="rotate(45.00 220.0 200.0)"');
+    expect(svg).toContain('data-adaptive-theme="0"');
   });
 });

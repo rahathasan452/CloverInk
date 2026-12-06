@@ -25,6 +25,7 @@ import {
   computeInlineDocShrinkHeight,
   computeInlineVerticalExpansion,
   computeInlineVerticalShrink,
+  computeNoteCanvasAutoExpand,
   computeViewportOnWrapResize,
 } from '../engine/inlineLayout';
 import {
@@ -349,25 +350,51 @@ export class CloverCanvasEditor {
   }
 
   private maybeAutoExpandCanvas(doc: CloverInkDocument, addedOrUpdated?: CloverElement): CloverInkDocument {
-    if (!this.settings.autoExpandCanvas || !addedOrUpdated) {
+    if (!this.settings.autoExpandCanvas) {
       return doc;
     }
-    const b = getElementBounds(addedOrUpdated);
+    const b = addedOrUpdated ? getElementBounds(addedOrUpdated) : getSelectionBounds(doc.elements);
+    if (!b) {
+      return doc;
+    }
 
     if (doc.kind === 'note') {
-      let nextW = doc.width;
-      let nextH = doc.height;
-      const expandXThreshold = this.inlineMode ? 60 : 100;
-      if (b.maxX > nextW - expandXThreshold) {
-        nextW = Math.ceil((b.maxX + 400) / 400) * 400;
+      const expanded = computeNoteCanvasAutoExpand({
+        docWidth: doc.width,
+        docHeight: doc.height,
+        minX: b.minX,
+        minY: b.minY,
+        maxX: b.maxX,
+        maxY: b.maxY,
+        edgePad: this.inlineMode ? 48 : 80,
+        step: 240,
+      });
+      if (!expanded) {
+        return doc;
       }
-      if (b.maxY > nextH - 120) {
-        nextH = Math.ceil((b.maxY + 400) / 400) * 400;
+
+      const { addLeft, addTop, nextWidth, nextHeight } = expanded;
+      const shiftedElements =
+        addLeft === 0 && addTop === 0
+          ? doc.elements
+          : doc.elements.map((el) => translateElement(el, addLeft, addTop));
+      const shiftedCrop =
+        doc.crop && (addLeft !== 0 || addTop !== 0)
+          ? { ...doc.crop, x: doc.crop.x + addLeft, y: doc.crop.y + addTop }
+          : doc.crop;
+
+      if (addLeft !== 0 || addTop !== 0) {
+        this.offsetX -= addLeft * this.scale;
+        this.offsetY -= addTop * this.scale;
       }
-      if (nextW !== doc.width || nextH !== doc.height) {
-        return { ...doc, width: nextW, height: nextH };
-      }
-      return doc;
+
+      return {
+        ...doc,
+        width: nextWidth,
+        height: nextHeight,
+        elements: shiftedElements,
+        crop: shiftedCrop,
+      };
     }
 
     // Auto-expand margins around annotated images when writing near/past any edge

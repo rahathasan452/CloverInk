@@ -1,6 +1,6 @@
 {
   "name": "cloverink",
-  "version": "1.2.15",
+  "version": "1.2.16",
   "description": "Stylus-first image annotation and handwritten note plugin for Obsidian",
   "main": "main.js",
   "scripts": {
