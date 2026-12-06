@@ -2,6 +2,7 @@ import { App, MarkdownPostProcessorContext, TFile, setIcon } from 'obsidian';
 import type CloverInkPlugin from '../main';
 import { isAdaptiveCloverSvg } from '../storage/svgCodec';
 import { CloverCanvasEditor } from './CloverCanvasEditor';
+import { CrispZoomModal } from './CrispZoomModal';
 
 const SUPPORTED_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg']);
 
@@ -152,6 +153,25 @@ export class ImageOverlayManager {
         file,
         sourcePath || this.app.workspace.getActiveFile()?.path
       );
+    });
+
+    const zoomBtn = actions.createEl('button', {
+      cls: 'cloverink-img-btn',
+      attr: {
+        type: 'button',
+        'aria-label': 'Crisp zoom view',
+      },
+    });
+    setIcon(zoomBtn, 'zoom-in');
+    zoomBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      new CrispZoomModal(
+        this.app,
+        this.plugin,
+        file,
+        sourcePath || this.app.workspace.getActiveFile()?.path
+      ).open();
     });
 
     const expandTitle =

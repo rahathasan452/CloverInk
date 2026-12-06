@@ -349,6 +349,15 @@ function renderRedactSvg(el: RedactElement): string {
   return `<rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" fill="${escapeXml(fill)}" rx="2"/>`;
 }
 
+function unescapeXml(str: string): string {
+  return str
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
 function renderImageSvg(el: ImageElement): string {
   const x = Math.round(el.x);
   const y = Math.round(el.y);
@@ -358,7 +367,7 @@ function renderImageSvg(el: ImageElement): string {
   const cy = y + h / 2;
   const deg = el.rotation ? (el.rotation * 180) / Math.PI : 0;
   const rotAttr = deg ? ` transform="rotate(${deg.toFixed(2)} ${cx.toFixed(1)} ${cy.toFixed(1)})"` : '';
-  return `<image x="${x}" y="${y}" width="${w}" height="${h}" href="${escapeXml(el.dataUrl)}" preserveAspectRatio="none"${rotAttr}/>`;
+  return `<image data-clover-img-id="${escapeXml(el.id)}" x="${x}" y="${y}" width="${w}" height="${h}" href="${escapeXml(el.dataUrl)}" preserveAspectRatio="none"${rotAttr}/>`;
 }
 
 function renderPaperTemplateSvg(
@@ -473,14 +482,21 @@ export function serializeDocumentToSvg(doc: CloverInkDocument): string {
 
   const hasEmbeddedImages = doc.elements.some((el) => el.type === 'image');
   const adaptiveAttr = doc.adaptToTheme && !hasEmbeddedImages ? '1' : '0';
-  const pixelScale = computeSvgImagePixelScale(vb.width, vb.height, doc.elements);
-  const outWidth = Math.round(vb.width * pixelScale);
-  const outHeight = Math.round(vb.height * pixelScale);
-  const metadataJson = escapeCdata(JSON.stringify(doc));
+
+  // Deduplicate base64 image payloads: store once on <image href="..."> and rehydrate on parse
+  const compactDoc: CloverInkDocument = hasEmbeddedImages
+    ? {
+        ...doc,
+        elements: doc.elements.map((el) =>
+          el.type === 'image' ? { ...el, dataUrl: '' } : el
+        ),
+      }
+    : doc;
+  const metadataJson = escapeCdata(JSON.stringify(compactDoc));
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb.minX} ${vb.minY} ${vb.width} ${vb.height}" width="${outWidth}" height="${outHeight}" data-cloverink="1" data-adaptive-theme="${adaptiveAttr}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb.minX} ${vb.minY} ${vb.width} ${vb.height}" width="${vb.width}" height="${vb.height}" data-cloverink="1" data-adaptive-theme="${adaptiveAttr}">`,
     `<metadata id="cloverink-data"><![CDATA[${metadataJson}]]></metadata>`,
     defsSvg,
     bg,
@@ -490,6 +506,21 @@ export function serializeDocumentToSvg(doc: CloverInkDocument): string {
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+function extractSvgImageHrefMap(svgText: string): Map<string, string> {
+  const map = new Map<string, string>();
+  const tagRe = /<image\b[^>]*>/gi;
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = tagRe.exec(svgText)) !== null) {
+    const tag = tagMatch[0];
+    const idMatch = tag.match(/\bdata-clover-img-id=["']([^"']+)["']/i);
+    const hrefMatch = tag.match(/\b(?:xlink:)?href=["']([^"']+)["']/i);
+    if (idMatch && hrefMatch) {
+      map.set(unescapeXml(idMatch[1]), unescapeXml(hrefMatch[1]));
+    }
+  }
+  return map;
 }
 
 export function parseCloverDataFromSvg(svgText: string): CloverInkDocument | null {
@@ -508,6 +539,19 @@ export function parseCloverDataFromSvg(svgText: string): CloverInkDocument | nul
   try {
     const parsed = JSON.parse(raw) as CloverInkDocument;
     if (parsed && parsed.version === 1 && Array.isArray(parsed.elements)) {
+      const needsRehydrate = parsed.elements.some((el) => el.type === 'image' && !el.dataUrl);
+      if (needsRehydrate) {
+        const hrefMap = extractSvgImageHrefMap(svgText);
+        parsed.elements = parsed.elements.map((el) => {
+          if (el.type === 'image' && !el.dataUrl) {
+            const href = hrefMap.get(el.id);
+            if (href) {
+              return { ...el, dataUrl: href };
+            }
+          }
+          return el;
+        });
+      }
       return parsed;
     }
   } catch {

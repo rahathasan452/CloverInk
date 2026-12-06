@@ -504,14 +504,14 @@ export function arrayBufferToBase64(buffer: ArrayBuffer): string {
 }
 
 /**
- * Decodes an image buffer into natural dimensions and returns a self-contained
- * data URL, preserving original crisp bytes whenever within maxDimension and
- * using high-quality resampling only for huge images (> maxDimension).
+ * Decodes an image buffer into natural dimensions and returns a compact, crisp
+ * self-contained data URL using high-quality WebP encoding (falling back to
+ * original bytes when already smaller, or PNG when WebP encoding is unavailable).
  */
 export async function prepareEmbeddedImagePayload(
   buffer: ArrayBuffer,
   mimeType: string,
-  maxDimension = 3200
+  maxDimension = 2048
 ): Promise<{ dataUrl: string; width: number; height: number } | null> {
   if (typeof window === 'undefined' || typeof createEl !== 'function') return null;
 
@@ -534,14 +534,6 @@ export async function prepareEmbeddedImagePayload(
     if (natW <= 0 || natH <= 0) return null;
 
     const maxSide = Math.max(natW, natH);
-    if (maxSide <= maxDimension && PASSTHROUGH_IMAGE_MIMES.has(normalizedMime)) {
-      return {
-        dataUrl: `data:${normalizedMime};base64,${arrayBufferToBase64(buffer)}`,
-        width: natW,
-        height: natH,
-      };
-    }
-
     const ratio = maxSide > maxDimension ? maxDimension / maxSide : 1;
     const outW = Math.max(1, Math.round(natW * ratio));
     const outH = Math.max(1, Math.round(natH * ratio));
@@ -555,8 +547,22 @@ export async function prepareEmbeddedImagePayload(
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, outW, outH);
 
+    // Prefer compact WebP (0.88) for sharp text/diagrams at ~60-75% smaller size than PNG
+    const webpUrl = canvas.toDataURL('image/webp', 0.88);
+    let chosenUrl = webpUrl.startsWith('data:image/webp')
+      ? webpUrl
+      : canvas.toDataURL('image/png');
+
+    // If not downscaled and original passthrough payload is already smaller, keep original bytes
+    if (maxSide <= maxDimension && PASSTHROUGH_IMAGE_MIMES.has(normalizedMime)) {
+      const origUrl = `data:${normalizedMime};base64,${arrayBufferToBase64(buffer)}`;
+      if (origUrl.length <= chosenUrl.length) {
+        chosenUrl = origUrl;
+      }
+    }
+
     return {
-      dataUrl: canvas.toDataURL('image/png'),
+      dataUrl: chosenUrl,
       width: outW,
       height: outH,
     };

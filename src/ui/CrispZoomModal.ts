@@ -1,0 +1,392 @@
+import { App, Modal, TFile, setIcon, setTooltip } from 'obsidian';
+import { ensureCloverFontsLoaded } from '../engine/fonts';
+import { getDocumentCanvasSize, renderDocumentToCanvas } from '../engine/renderer';
+import type CloverInkPlugin from '../main';
+import { CloverInkDocument } from '../types';
+
+interface ActiveTouch {
+  x: number;
+  y: number;
+}
+
+export class CrispZoomModal extends Modal {
+  private plugin: CloverInkPlugin;
+  private file: TFile;
+  private sourceNotePath?: string;
+
+  private doc: CloverInkDocument | null = null;
+  private baseImage: HTMLImageElement | null = null;
+  private disposeLoaded: (() => void) | null = null;
+
+  private wrapEl!: HTMLElement;
+  private canvas!: HTMLCanvasElement;
+  private ctx!: CanvasRenderingContext2D;
+  private zoomLabelBtn!: HTMLButtonElement;
+
+  private scale = 1;
+  private offsetX = 0;
+  private offsetY = 0;
+  private rafPending = false;
+  private destroyed = false;
+
+  private isPanning = false;
+  private lastPan: { x: number; y: number } | null = null;
+  private activeTouches = new Map<number, ActiveTouch>();
+  private lastPinchDist = 0;
+  private lastPinchCenter: { x: number; y: number } | null = null;
+  private lastTapTime = 0;
+  private lastTapPos: { x: number; y: number } | null = null;
+
+  private resizeObserver: ResizeObserver | null = null;
+
+  constructor(app: App, plugin: CloverInkPlugin, file: TFile, sourceNotePath?: string) {
+    super(app);
+    this.plugin = plugin;
+    this.file = file;
+    this.sourceNotePath = sourceNotePath;
+  }
+
+  async onOpen(): Promise<void> {
+    this.destroyed = false;
+    this.modalEl.addClass('cloverink-modal-container', 'cloverink-zoom-modal');
+    this.contentEl.empty();
+
+    const root = this.contentEl.createDiv({ cls: 'cloverink-zoom-root' });
+    this.wrapEl = root.createDiv({ cls: 'cloverink-zoom-canvas-wrap' });
+    this.canvas = this.wrapEl.createEl('canvas', { cls: 'cloverink-zoom-canvas' });
+    const ctx = this.canvas.getContext('2d');
+    if (!ctx) {
+      this.close();
+      return;
+    }
+    this.ctx = ctx;
+
+    this.buildControls(root);
+    this.attachEvents();
+
+    try {
+      const loaded = await this.plugin.storage.loadFromFile(this.file);
+      if (this.destroyed) {
+        loaded.dispose();
+        return;
+      }
+      this.doc = loaded.doc;
+      this.baseImage = loaded.baseImage;
+      this.disposeLoaded = loaded.dispose;
+
+      window.requestAnimationFrame(() => {
+        if (!this.destroyed) {
+          this.fitToView();
+        }
+      });
+
+      void ensureCloverFontsLoaded(() => {
+        if (!this.destroyed) {
+          this.requestRender();
+        }
+      });
+    } catch {
+      this.close();
+    }
+  }
+
+  private buildControls(root: HTMLElement): void {
+    const bar = root.createDiv({ cls: 'cloverink-zoom-bar' });
+
+    const outBtn = bar.createEl('button', {
+      text: '−',
+      cls: 'cloverink-hud-btn',
+      attr: { type: 'button', 'aria-label': 'Zoom out (-)' },
+    });
+    setTooltip(outBtn, 'Zoom out (-)', { delay: 400, placement: 'top' });
+    outBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.zoomByCenter(0.8);
+    });
+
+    this.zoomLabelBtn = bar.createEl('button', {
+      text: '100%',
+      cls: 'cloverink-hud-btn cloverink-hud-zoom-label',
+      attr: { type: 'button', 'aria-label': 'Fit to view (0)' },
+    });
+    setTooltip(this.zoomLabelBtn, 'Fit to view (0)', { delay: 400, placement: 'top' });
+    this.zoomLabelBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.fitToView();
+    });
+
+    const inBtn = bar.createEl('button', {
+      text: '+',
+      cls: 'cloverink-hud-btn',
+      attr: { type: 'button', 'aria-label': 'Zoom in (+)' },
+    });
+    setTooltip(inBtn, 'Zoom in (+)', { delay: 400, placement: 'top' });
+    inBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.zoomByCenter(1.25);
+    });
+
+    const editBtn = bar.createEl('button', {
+      cls: 'cloverink-hud-btn cloverink-zoom-icon-btn',
+      attr: { type: 'button', 'aria-label': 'Edit in CloverInk' },
+    });
+    setIcon(editBtn, 'pen-tool');
+    setTooltip(editBtn, 'Edit in CloverInk', { delay: 400, placement: 'top' });
+    editBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const targetFile = this.file;
+      const sourcePath = this.sourceNotePath;
+      this.close();
+      void this.plugin.openCloverEditor(targetFile, sourcePath);
+    });
+
+    const closeBtn = bar.createEl('button', {
+      cls: 'cloverink-hud-btn cloverink-zoom-icon-btn',
+      attr: { type: 'button', 'aria-label': 'Close viewer (Esc)' },
+    });
+    setIcon(closeBtn, 'x');
+    setTooltip(closeBtn, 'Close viewer (Esc)', { delay: 400, placement: 'top' });
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.close();
+    });
+  }
+
+  private attachEvents(): void {
+    this.resizeObserver = new ResizeObserver(() => {
+      this.syncCanvasSize();
+      this.requestRender();
+    });
+    this.resizeObserver.observe(this.wrapEl);
+
+    this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    this.canvas.addEventListener('pointermove', this.onPointerMove);
+    this.canvas.addEventListener('pointerup', this.onPointerUp);
+    this.canvas.addEventListener('pointercancel', this.onPointerUp);
+    this.canvas.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    this.canvas.addEventListener(
+      'touchmove',
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      { passive: false }
+    );
+    window.addEventListener('keydown', this.onKeyDown);
+  }
+
+  private syncCanvasSize(): void {
+    const rect = this.wrapEl.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const w = Math.max(1, Math.floor(rect.width * dpr));
+    const h = Math.max(1, Math.floor(rect.height * dpr));
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+  }
+
+  private fitToView(): void {
+    if (!this.doc) return;
+    this.syncCanvasSize();
+    const rect = this.wrapEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const size = getDocumentCanvasSize(this.doc);
+    const pad = 20;
+    const scaleX = Math.max(0.1, (rect.width - pad * 2) / size.width);
+    const scaleY = Math.max(0.1, (rect.height - pad * 2) / size.height);
+    this.scale = Math.max(0.15, Math.min(4, Math.min(scaleX, scaleY)));
+    this.offsetX = (rect.width - size.width * this.scale) / 2;
+    this.offsetY = (rect.height - size.height * this.scale) / 2;
+    this.updateZoomLabel();
+    this.requestRender();
+  }
+
+  private zoomAt(screenX: number, screenY: number, factor: number): void {
+    const nextScale = Math.max(0.15, Math.min(12, this.scale * factor));
+    const ratio = nextScale / this.scale;
+    this.offsetX = screenX - (screenX - this.offsetX) * ratio;
+    this.offsetY = screenY - (screenY - this.offsetY) * ratio;
+    this.scale = nextScale;
+    this.updateZoomLabel();
+    this.requestRender();
+  }
+
+  private zoomByCenter(factor: number): void {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    this.zoomAt(rect.width / 2, rect.height / 2, factor);
+  }
+
+  private updateZoomLabel(): void {
+    if (this.zoomLabelBtn) {
+      this.zoomLabelBtn.setText(`${Math.round(this.scale * 100)}%`);
+    }
+  }
+
+  private onWheel = (e: WheelEvent): void => {
+    e.preventDefault();
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const factor = e.deltaY < 0 ? 1.15 : 0.87;
+    this.zoomAt(sx, sy, factor);
+  };
+
+  private onPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.activeTouches.size >= 2) {
+        this.isPanning = false;
+        const pts = Array.from(this.activeTouches.values());
+        this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        this.lastPinchCenter = {
+          x: (pts[0].x + pts[1].x) / 2,
+          y: (pts[0].y + pts[1].y) / 2,
+        };
+        return;
+      }
+    }
+
+    const now = Date.now();
+    const isDoubleTap =
+      this.lastTapPos !== null &&
+      now - this.lastTapTime < 320 &&
+      Math.hypot(e.clientX - this.lastTapPos.x, e.clientY - this.lastTapPos.y) < 20;
+    this.lastTapTime = now;
+    this.lastTapPos = { x: e.clientX, y: e.clientY };
+
+    if (isDoubleTap) {
+      const rect = this.canvas.getBoundingClientRect();
+      if (this.scale > 1.35) {
+        this.fitToView();
+      } else {
+        this.zoomAt(e.clientX - rect.left, e.clientY - rect.top, 2.2);
+      }
+      return;
+    }
+
+    this.isPanning = true;
+    this.lastPan = { x: e.clientX, y: e.clientY };
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable
+    }
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch' && this.activeTouches.has(e.pointerId)) {
+      this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.activeTouches.size >= 2) {
+        const pts = Array.from(this.activeTouches.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const center = {
+          x: (pts[0].x + pts[1].x) / 2,
+          y: (pts[0].y + pts[1].y) / 2,
+        };
+        if (this.lastPinchCenter) {
+          this.offsetX += center.x - this.lastPinchCenter.x;
+          this.offsetY += center.y - this.lastPinchCenter.y;
+        }
+        if (this.lastPinchDist > 0 && dist > 0) {
+          const rect = this.canvas.getBoundingClientRect();
+          this.zoomAt(center.x - rect.left, center.y - rect.top, dist / this.lastPinchDist);
+        }
+        this.lastPinchDist = dist;
+        this.lastPinchCenter = center;
+        this.requestRender();
+        return;
+      }
+    }
+
+    if (this.isPanning && this.lastPan) {
+      this.offsetX += e.clientX - this.lastPan.x;
+      this.offsetY += e.clientY - this.lastPan.y;
+      this.lastPan = { x: e.clientX, y: e.clientY };
+      this.requestRender();
+    }
+  };
+
+  private onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      this.activeTouches.delete(e.pointerId);
+      if (this.activeTouches.size < 2) {
+        this.lastPinchDist = 0;
+        this.lastPinchCenter = null;
+      }
+    }
+    this.isPanning = false;
+    this.lastPan = null;
+  };
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      this.zoomByCenter(1.25);
+    } else if (e.key === '-') {
+      e.preventDefault();
+      this.zoomByCenter(0.8);
+    } else if (e.key === '0') {
+      e.preventDefault();
+      this.fitToView();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      this.close();
+    }
+  };
+
+  private requestRender(): void {
+    if (this.rafPending || this.destroyed) return;
+    this.rafPending = true;
+    window.requestAnimationFrame(() => {
+      this.rafPending = false;
+      if (!this.destroyed) {
+        this.render();
+      }
+    });
+  }
+
+  private render(): void {
+    if (!this.doc) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+
+    ctx.setTransform(
+      this.scale * dpr,
+      0,
+      0,
+      this.scale * dpr,
+      this.offsetX * dpr,
+      this.offsetY * dpr
+    );
+
+    const hasImages = this.doc.elements.some((el) => el.type === 'image');
+    const isDarkTheme = document.body.classList.contains('theme-dark');
+
+    renderDocumentToCanvas(ctx, this.doc, this.baseImage, {
+      darkModePreview: isDarkTheme && !hasImages,
+      showPaperGrid: this.doc.kind === 'note' && Boolean(this.doc.exportTemplate),
+      viewportScale: this.scale,
+      onAssetReady: () => this.requestRender(),
+    });
+    ctx.restore();
+  }
+
+  onClose(): void {
+    this.destroyed = true;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    window.removeEventListener('keydown', this.onKeyDown);
+    this.disposeLoaded?.();
+    this.disposeLoaded = null;
+    this.doc = null;
+    this.baseImage = null;
+    this.contentEl.empty();
+  }
+}

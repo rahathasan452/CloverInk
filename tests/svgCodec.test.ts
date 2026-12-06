@@ -247,12 +247,12 @@ describe('svgCodec', () => {
     const svg = serializeDocumentToSvg(doc);
     expect(svg).toContain('class="cloverink-template"');
     expect(svg).toContain('<circle ');
-    expect(svg).toContain('<image x="100" y="120" width="240" height="160"');
+    expect(svg).toContain('<image data-clover-img-id="img-obj-1" x="100" y="120" width="240" height="160"');
     expect(svg).toContain('transform="rotate(45.00 220.0 200.0)"');
     expect(svg).toContain('data-adaptive-theme="0"');
   });
 
-  it('decodes base64 PNG dimensions and emits high-DPI SVG width/height for sharp zoom on pasted images', () => {
+  it('deduplicates embedded ImageElement base64 payloads in SVG and rehydrates them on parse', () => {
     const dataUrl = makePngHeaderDataUrl(1600, 900);
     expect(getDataUrlImageDimensions(dataUrl)).toEqual({ width: 1600, height: 900 });
 
@@ -267,11 +267,20 @@ describe('svgCodec', () => {
       dataUrl,
     });
 
-    const scale = computeSvgImagePixelScale(548, 328, doc.elements);
-    expect(scale).toBeCloseTo(3.21, 1);
-
     const svg = serializeDocumentToSvg(doc);
-    expect(svg).toContain('viewBox="26 36 548 328"');
-    expect(svg).toContain(`width="${Math.round(548 * scale)}" height="${Math.round(328 * scale)}"`);
+    // Compact 1x dimensions (no inflated bitmap cache)
+    expect(svg).toContain('viewBox="26 36 548 328" width="548" height="328"');
+    // Base64 payload must appear only ONCE (on <image>, not duplicated inside <metadata>)
+    expect(svg.split(dataUrl).length - 1).toBe(1);
+
+    // Re-parsing must restore the full dataUrl on the ImageElement
+    const restored = parseCloverDataFromSvg(svg);
+    expect(restored).not.toBeNull();
+    expect(restored!.elements).toHaveLength(1);
+    const restoredImg = restored!.elements[0];
+    expect(restoredImg.type).toBe('image');
+    if (restoredImg.type === 'image') {
+      expect(restoredImg.dataUrl).toBe(dataUrl);
+    }
   });
 });

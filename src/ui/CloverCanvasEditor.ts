@@ -2636,7 +2636,7 @@ export class CloverCanvasEditor {
   }
 
   private async insertImageBufferOnCanvas(buffer: ArrayBuffer, mimeType: string): Promise<void> {
-    const payload = await prepareEmbeddedImagePayload(buffer, mimeType, 3200);
+    const payload = await prepareEmbeddedImagePayload(buffer, mimeType, 2048);
     if (!payload) {
       new Notice('Could not decode image.');
       return;
