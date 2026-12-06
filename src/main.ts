@@ -419,7 +419,13 @@ export default class CloverInkPlugin extends Plugin {
   openCrispZoomViewer(file: TFile, sourceNotePath?: string): void {
     const latestFile = this.app.vault.getFileByPath(file.path) || file;
     window.setTimeout(() => {
-      new CrispZoomModal(this.app, this, latestFile, sourceNotePath).open();
+      try {
+        new CrispZoomModal(this.app, this, latestFile, sourceNotePath).open();
+      } catch (err) {
+        new Notice(
+          `Failed to open crisp zoom view: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
     }, 0);
   }
 

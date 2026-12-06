@@ -1,5 +1,6 @@
 import { App, Modal, Notice, TFile, setIcon, setTooltip } from 'obsidian';
 import { ensureCloverFontsLoaded } from '../engine/fonts';
+import { getElementBounds } from '../engine/geometry';
 import {
   ensureDocumentImagesLoaded,
   getDocumentCanvasSize,
@@ -56,6 +57,7 @@ export class CrispZoomModal extends Modal {
   async onOpen(): Promise<void> {
     this.destroyed = false;
     this.hasFitted = false;
+    this.containerEl.addClass('cloverink-zoom-modal-container');
     this.modalEl.addClass('cloverink-modal-container');
     this.modalEl.addClass('cloverink-zoom-modal');
     this.contentEl.empty();
@@ -229,12 +231,25 @@ export class CrispZoomModal extends Modal {
 
     this.hasFitted = true;
     const size = getDocumentCanvasSize(this.doc);
+    let minX = 0;
+    let minY = 0;
+    let maxX = size.width;
+    let maxY = size.height;
+    for (const el of this.doc.elements) {
+      const b = getElementBounds(el);
+      if (b.minX < minX) minX = b.minX;
+      if (b.minY < minY) minY = b.minY;
+      if (b.maxX > maxX) maxX = b.maxX;
+      if (b.maxY > maxY) maxY = b.maxY;
+    }
+    const contentW = Math.max(1, maxX - minX);
+    const contentH = Math.max(1, maxY - minY);
     const pad = 20;
-    const scaleX = Math.max(0.1, (rect.width - pad * 2) / size.width);
-    const scaleY = Math.max(0.1, (rect.height - pad * 2) / size.height);
+    const scaleX = Math.max(0.1, (rect.width - pad * 2) / contentW);
+    const scaleY = Math.max(0.1, (rect.height - pad * 2) / contentH);
     this.scale = Math.max(0.15, Math.min(4, Math.min(scaleX, scaleY)));
-    this.offsetX = (rect.width - size.width * this.scale) / 2;
-    this.offsetY = (rect.height - size.height * this.scale) / 2;
+    this.offsetX = (rect.width - contentW * this.scale) / 2 - minX * this.scale;
+    this.offsetY = (rect.height - contentH * this.scale) / 2 - minY * this.scale;
     this.updateZoomLabel();
     this.requestRender();
   }

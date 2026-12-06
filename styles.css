@@ -6,6 +6,10 @@
   overflow: hidden;
 }
 
+.modal-container.cloverink-zoom-modal-container {
+  z-index: 100;
+}
+
 .modal.cloverink-modal-container {
   display: flex;
   flex-direction: column;

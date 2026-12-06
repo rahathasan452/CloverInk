@@ -2,6 +2,7 @@ import { App, MarkdownPostProcessorContext, TFile, setIcon, setTooltip } from 'o
 import type CloverInkPlugin from '../main';
 import { isAdaptiveCloverSvg } from '../storage/svgCodec';
 import { CloverCanvasEditor } from './CloverCanvasEditor';
+import { bindOverlayActionButton, isolateOverlayActionsBar } from './overlayEvents';
 
 const SUPPORTED_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg']);
 
@@ -21,7 +22,6 @@ export class ImageOverlayManager {
   private observer: MutationObserver | null = null;
   private scanTimer: number | null = null;
   private readonly instanceId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  private buttonHandlers = new WeakMap<HTMLElement, () => void>();
 
   constructor(app: App, plugin: CloverInkPlugin) {
     this.app = app;
@@ -66,8 +66,6 @@ export class ImageOverlayManager {
       subtree: true,
     });
 
-    this.registerCaptureEvents();
-
     this.plugin.registerEvent(
       this.app.workspace.on('active-leaf-change', () => this.scheduleScan())
     );
@@ -86,98 +84,6 @@ export class ImageOverlayManager {
       this.scanTimer = null;
       this.scanWorkspaceEmbeds();
     }, 180);
-  }
-
-  private getTargetElement(target: EventTarget | null): Element | null {
-    if (!target || typeof target !== 'object') return null;
-    if ('closest' in target && typeof (target as Element).closest === 'function') {
-      return target as Element;
-    }
-    if ('parentElement' in target) {
-      return (target as Node).parentElement;
-    }
-    return null;
-  }
-
-  private registerCaptureEvents(): void {
-    const stopInActions = (e: Event, preventDefault = false) => {
-      const targetEl = this.getTargetElement(e.target);
-      if (targetEl?.closest('.cloverink-img-actions')) {
-        if (preventDefault) {
-          e.preventDefault();
-        }
-        e.stopPropagation();
-      }
-    };
-
-    this.plugin.registerDomEvent(
-      document,
-      'pointerdown',
-      (e) => stopInActions(e),
-      { capture: true }
-    );
-    this.plugin.registerDomEvent(
-      document,
-      'mousedown',
-      (e) => stopInActions(e, true),
-      { capture: true }
-    );
-    this.plugin.registerDomEvent(
-      document,
-      'pointerup',
-      (e) => stopInActions(e),
-      { capture: true }
-    );
-    this.plugin.registerDomEvent(
-      document,
-      'mouseup',
-      (e) => stopInActions(e),
-      { capture: true }
-    );
-    this.plugin.registerDomEvent(
-      document,
-      'dblclick',
-      (e) => stopInActions(e, true),
-      { capture: true }
-    );
-    this.plugin.registerDomEvent(
-      document,
-      'click',
-      (e) => {
-        const targetEl = this.getTargetElement(e.target);
-        const btn = targetEl?.closest('.cloverink-img-btn');
-        if (!btn || !btn.instanceOf(HTMLElement)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-
-        const handler = this.buttonHandlers.get(btn);
-        if (handler) {
-          handler();
-          return;
-        }
-
-        const embedEl = btn.closest('.image-embed, .cloverink-embed-host');
-        if (!embedEl || !embedEl.instanceOf(HTMLElement)) return;
-        const sourcePath = this.app.workspace.getActiveFile()?.path || '';
-        const srcAttr = embedEl.getAttribute('src') || '';
-        const imgEl = embedEl.querySelector('img');
-        const resolved =
-          this.resolveImageFile(srcAttr, sourcePath) ||
-          (imgEl ? this.resolveImageFile(imgEl.getAttribute('alt') || '', sourcePath) : null);
-        if (!resolved) return;
-
-        const action = btn.getAttribute('data-cloverink-action');
-        if (action === 'inline') {
-          void this.openInlineEditor(embedEl, resolved, sourcePath);
-        } else if (action === 'zoom') {
-          this.plugin.openCrispZoomViewer(resolved, sourcePath);
-        } else if (action === 'expand') {
-          void this.plugin.openCloverEditor(resolved, sourcePath);
-        }
-      },
-      { capture: true }
-    );
   }
 
   private scanWorkspaceEmbeds(): void {
@@ -249,6 +155,7 @@ export class ImageOverlayManager {
       cls: 'cloverink-img-actions',
       attr: { 'data-cloverink-instance': this.instanceId },
     });
+    isolateOverlayActionsBar(actions);
 
     const resolveLatestFile = () => this.app.vault.getFileByPath(file.path) || file;
 
@@ -262,7 +169,7 @@ export class ImageOverlayManager {
     });
     setIcon(inlineBtn, 'pen-tool');
     inlineBtn.createSpan({ text: 'Draw' });
-    this.buttonHandlers.set(inlineBtn, () => {
+    bindOverlayActionButton(inlineBtn, () => {
       void this.openInlineEditor(
         embedEl,
         resolveLatestFile(),
@@ -283,7 +190,7 @@ export class ImageOverlayManager {
       setIcon(zoomBtn, 'search');
     }
     setTooltip(zoomBtn, 'Crisp zoom view', { delay: 400, placement: 'top' });
-    this.buttonHandlers.set(zoomBtn, () => {
+    bindOverlayActionButton(zoomBtn, () => {
       this.plugin.openCrispZoomViewer(
         resolveLatestFile(),
         sourcePath || this.app.workspace.getActiveFile()?.path
@@ -304,7 +211,7 @@ export class ImageOverlayManager {
     });
     setIcon(expandBtn, 'maximize-2');
     setTooltip(expandBtn, expandTitle, { delay: 400, placement: 'top' });
-    this.buttonHandlers.set(expandBtn, () => {
+    bindOverlayActionButton(expandBtn, () => {
       void this.plugin.openCloverEditor(
         resolveLatestFile(),
         sourcePath || this.app.workspace.getActiveFile()?.path
