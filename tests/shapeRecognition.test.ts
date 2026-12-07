@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { isScribbleEraseGesture, recognizeSmartShape } from '../src/engine/shapeRecognition';
-import { PointTuple } from '../src/types';
+import {
+  findScribbleErasedElementIds,
+  isScribbleEraseGesture,
+  recognizeSmartShape,
+} from '../src/engine/shapeRecognition';
+import { ImageElement, PointTuple, StrokeElement } from '../src/types';
 
 describe('shapeRecognition', () => {
   it('recognizes a straight horizontal/diagonal line', () => {
@@ -102,5 +106,114 @@ describe('shapeRecognition', () => {
       circlePts.push([150 + Math.cos(a) * 60, 150 + Math.sin(a) * 60, 0.5]);
     }
     expect(isScribbleEraseGesture(circlePts)).toBe(false);
+  });
+
+  it('rejects cursive progressive writing, zigzags, spirals, and short 2-turn squiggles', () => {
+    // Progressive cursive/minimum-like strokes moving left-to-right
+    const cursivePts: PointTuple[] = [];
+    for (let i = 0; i < 16; i++) {
+      const x = 50 + i * 14;
+      const y = i % 2 === 0 ? 140 : 100;
+      cursivePts.push([x, y, 0.5]);
+    }
+    expect(isScribbleEraseGesture(cursivePts)).toBe(false);
+
+    // Tall vertical zigzag advancing left-to-right
+    const zigzagPts: PointTuple[] = [];
+    for (let i = 0; i < 14; i++) {
+      zigzagPts.push([40 + i * 10, i % 2 === 0 ? 80 : 150, 0.5]);
+    }
+    expect(isScribbleEraseGesture(zigzagPts)).toBe(false);
+
+    // Spiral / coil sketch
+    const spiralPts: PointTuple[] = [];
+    for (let i = 0; i <= 48; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const r = 10 + i * 1.4;
+      spiralPts.push([200 + Math.cos(a) * r, 200 + Math.sin(a) * r, 0.5]);
+    }
+    expect(isScribbleEraseGesture(spiralPts)).toBe(false);
+
+    // Short 2-turn scratch (only 2 reversals, passes balanced? No, < 3 reversals)
+    const shortPts: PointTuple[] = [
+      [100, 100, 0.5],
+      [180, 102, 0.5],
+      [100, 108, 0.5],
+      [180, 114, 0.5],
+    ];
+    expect(isScribbleEraseGesture(shortPts)).toBe(false);
+    expect(isScribbleEraseGesture(shortPts, { sensitivity: 'balanced' })).toBe(false);
+  });
+
+  it('requires multiple scribble crossings in findScribbleErasedElementIds and protects images', () => {
+    const targetStroke: StrokeElement = {
+      id: 'target-ink',
+      type: 'stroke',
+      penType: 'ink',
+      color: '#111827',
+      size: 4,
+      opacity: 1,
+      simulatePressure: false,
+      points: [
+        [145, 90, 0.5],
+        [145, 160, 0.5],
+      ],
+    };
+    const adjacentGrazedStroke: StrokeElement = {
+      id: 'adjacent-ink',
+      type: 'stroke',
+      penType: 'ink',
+      color: '#111827',
+      size: 4,
+      opacity: 1,
+      simulatePressure: false,
+      points: [
+        [205, 80, 0.5],
+        [205, 160, 0.5],
+      ],
+    };
+    const tinyEnclosedDot: StrokeElement = {
+      id: 'tiny-dot',
+      type: 'stroke',
+      penType: 'ink',
+      color: '#111827',
+      size: 4,
+      opacity: 1,
+      simulatePressure: false,
+      points: [
+        [138, 120, 0.5],
+        [148, 122, 0.5],
+      ],
+    };
+    const embeddedImage: ImageElement = {
+      id: 'pasted-img',
+      type: 'image',
+      x: 90,
+      y: 90,
+      width: 120,
+      height: 80,
+      dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    };
+
+    const scribblePts: PointTuple[] = [];
+    for (let i = 0; i < 6; i++) {
+      const y = 100 + i * 8;
+      scribblePts.push([100, y, 0.5]);
+      scribblePts.push([145, y + 2, 0.5]);
+      scribblePts.push([i === 0 ? 198 : 190, y + 4, 0.5]); // touches adjacent-ink only once on pass 0
+      scribblePts.push([145, y + 6, 0.5]);
+    }
+    expect(isScribbleEraseGesture(scribblePts)).toBe(true);
+
+    const erased = findScribbleErasedElementIds(
+      [targetStroke, adjacentGrazedStroke, tinyEnclosedDot, embeddedImage],
+      scribblePts,
+      1,
+      'strict'
+    );
+    expect(erased.has('target-ink')).toBe(true);
+    expect(erased.has('tiny-dot')).toBe(true);
+    expect(erased.has('adjacent-ink')).toBe(false);
+    expect(erased.has('pasted-img')).toBe(false);
   });
 });

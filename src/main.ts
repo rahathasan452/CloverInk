@@ -586,6 +586,12 @@ export default class CloverInkPlugin extends Plugin {
     ) {
       this.settings.pastedImageMaxDimension = DEFAULT_SETTINGS.pastedImageMaxDimension;
     }
+    if (
+      this.settings.scribbleSensitivity !== 'strict' &&
+      this.settings.scribbleSensitivity !== 'balanced'
+    ) {
+      this.settings.scribbleSensitivity = DEFAULT_SETTINGS.scribbleSensitivity;
+    }
     this.settings.toolbarItems = normalizeToolbarItems(saved?.toolbarItems);
   }
 

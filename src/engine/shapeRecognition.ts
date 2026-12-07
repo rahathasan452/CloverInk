@@ -1,4 +1,5 @@
-import { PointTuple, ShapeElement, generateId } from '../types';
+import { CloverElement, PointTuple, ScribbleSensitivity, ShapeElement, generateId } from '../types';
+import { getElementBounds, hitTestElement } from './geometry';
 
 function dist(ax: number, ay: number, bx: number, by: number): number {
   return Math.hypot(bx - ax, by - ay);
@@ -224,12 +225,63 @@ export function recognizeSmartShape(
   return null;
 }
 
+export interface ScribbleGestureOptions {
+  sensitivity?: ScribbleSensitivity;
+  viewportScale?: number;
+}
+
+interface ScribbleLeg {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  midX: number;
+  midY: number;
+  dx: number;
+  dy: number;
+  length: number;
+}
+
+function buildScribbleLeg(pts: PointTuple[]): ScribbleLeg {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  const dx = Math.abs(last[0] - first[0]);
+  const dy = Math.abs(last[1] - first[1]);
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    midX: (minX + maxX) / 2,
+    midY: (minY + maxY) / 2,
+    dx: Math.max(dx, maxX - minX),
+    dy: Math.max(dy, maxY - minY),
+    length: pathLength(pts),
+  };
+}
+
 /**
- * Detects a rapid back-and-forth scribble gesture over existing ink so users
- * can erase mistakes without switching tools.
+ * Detects a deliberate back-and-forth scribble gesture over existing ink
+ * while rejecting cursive handwriting, zigzags, spirals, and normal sketches.
  */
-export function isScribbleEraseGesture(points: PointTuple[]): boolean {
-  if (points.length < 10) return false;
+export function isScribbleEraseGesture(
+  points: PointTuple[],
+  options: ScribbleGestureOptions = {}
+): boolean {
+  if (points.length < 12) return false;
+
+  const sensitivity: ScribbleSensitivity = options.sensitivity ?? 'strict';
+  const invScale = 1 / Math.max(0.25, Math.min(4, options.viewportScale ?? 1));
 
   let minX = Infinity;
   let minY = Infinity;
@@ -242,34 +294,188 @@ export function isScribbleEraseGesture(points: PointTuple[]): boolean {
     if (y > maxY) maxY = y;
   }
 
-  const diag = Math.hypot(maxX - minX, maxY - minY);
-  if (diag < 20 || diag > 500) return false;
+  const bboxW = maxX - minX;
+  const bboxH = maxY - minY;
+  const diag = Math.hypot(bboxW, bboxH);
+  if (diag < 24 * invScale || diag > 550 * invScale) return false;
 
   const totalLen = pathLength(points);
-  if (totalLen < diag * 2.0) return false;
+  const minLenRatio = sensitivity === 'strict' ? 3.2 : 2.5;
+  if (totalLen < diag * minLenRatio) return false;
 
-  // Sample direction vectors over >= 8px strides to ignore tiny pointer jitter
-  const dirs: [number, number][] = [];
+  // Reject progressive writing/waves whose endpoint drifts steadily away from start
+  const netDisp = dist(points[0][0], points[0][1], points[points.length - 1][0], points[points.length - 1][1]);
+  const maxDriftRatio = sensitivity === 'strict' ? 0.30 : 0.38;
+  if (netDisp > totalLen * maxDriftRatio) return false;
+
+  // Sample direction vectors over scaled stride to ignore tiny hand tremor
+  const stride = Math.max(6, 10 * invScale);
+  const dirs: Array<{ ux: number; uy: number; pointIdx: number }> = [];
   let anchor = points[0];
   for (let i = 1; i < points.length; i++) {
     const dx = points[i][0] - anchor[0];
     const dy = points[i][1] - anchor[1];
     const d = Math.hypot(dx, dy);
-    if (d >= 8) {
-      dirs.push([dx / d, dy / d]);
+    if (d >= stride) {
+      dirs.push({ ux: dx / d, uy: dy / d, pointIdx: i });
       anchor = points[i];
     }
   }
 
-  if (dirs.length < 4) return false;
+  if (dirs.length < 5) return false;
 
-  let reversals = 0;
+  const dotThreshold = sensitivity === 'strict' ? -0.72 : -0.60;
+  const minReversals = sensitivity === 'strict' ? 4 : 3;
+
+  const splitIndices: number[] = [0];
+  let lastRevSample = -1;
   for (let i = 1; i < dirs.length; i++) {
-    const dot = dirs[i - 1][0] * dirs[i][0] + dirs[i - 1][1] * dirs[i][1];
-    if (dot < -0.45) {
-      reversals++;
+    const prevDot = dirs[i - 1].ux * dirs[i].ux + dirs[i - 1].uy * dirs[i].uy;
+    const skipOneDot =
+      i >= 2 && lastRevSample < i - 1
+        ? dirs[i - 2].ux * dirs[i].ux + dirs[i - 2].uy * dirs[i].uy
+        : 1;
+    if (prevDot < dotThreshold || skipOneDot < dotThreshold) {
+      const turnPtIdx = prevDot < dotThreshold ? dirs[i - 1].pointIdx : dirs[i - 2].pointIdx;
+      if (turnPtIdx > splitIndices[splitIndices.length - 1]) {
+        splitIndices.push(turnPtIdx);
+      }
+      lastRevSample = i;
+    }
+  }
+  splitIndices.push(points.length - 1);
+
+  const reversals = splitIndices.length - 2;
+  if (reversals < minReversals) return false;
+
+  const legs: ScribbleLeg[] = [];
+  for (let k = 0; k < splitIndices.length - 1; k++) {
+    const seg = points.slice(splitIndices[k], splitIndices[k + 1] + 1);
+    if (seg.length >= 2) {
+      const leg = buildScribbleLeg(seg);
+      if (leg.length >= stride) {
+        legs.push(leg);
+      }
+    }
+  }
+  if (legs.length < minReversals + 1) return false;
+
+  // Reject progressive cursive writing where each stroke leg only spans a narrow letter width
+  const avgLegLen = legs.reduce((acc, l) => acc + l.length, 0) / legs.length;
+  const minLegToDiag = sensitivity === 'strict' ? 0.42 : 0.35;
+  if (avgLegLen < diag * minLegToDiag) return false;
+
+  // Reject progressive zigzags whose leg midpoints walk farther than a scratch stays clustered
+  let mMinX = Infinity;
+  let mMinY = Infinity;
+  let mMaxX = -Infinity;
+  let mMaxY = -Infinity;
+  for (const l of legs) {
+    if (l.midX < mMinX) mMinX = l.midX;
+    if (l.midY < mMinY) mMinY = l.midY;
+    if (l.midX > mMaxX) mMaxX = l.midX;
+    if (l.midY > mMaxY) mMaxY = l.midY;
+  }
+  const midpointDiag = Math.hypot(mMaxX - mMinX, mMaxY - mMinY);
+  const maxMidpointDrift = sensitivity === 'strict' ? 0.95 : 1.35;
+  if (midpointDiag > avgLegLen * maxMidpointDrift) return false;
+
+  const sumDx = legs.reduce((acc, l) => acc + l.dx, 0);
+  const sumDy = legs.reduce((acc, l) => acc + l.dy, 0);
+  const useHoriz = sumDx >= sumDy;
+  const totalAxisSpan = Math.max(1, useHoriz ? bboxW : bboxH);
+  const avgAxisSpan =
+    legs.reduce((acc, l) => acc + (useHoriz ? l.maxX - l.minX : l.maxY - l.minY), 0) / legs.length;
+  if (avgAxisSpan < totalAxisSpan * 0.38) return false;
+
+  // Verify consecutive legs repeatedly retrace/overlap along the dominant axis
+  let overlapCount = 0;
+  for (let i = 1; i < legs.length; i++) {
+    const a = legs[i - 1];
+    const b = legs[i];
+    const aMin = useHoriz ? a.minX : a.minY;
+    const aMax = useHoriz ? a.maxX : a.maxY;
+    const bMin = useHoriz ? b.minX : b.minY;
+    const bMax = useHoriz ? b.maxX : b.maxY;
+    const inter = Math.max(0, Math.min(aMax, bMax) - Math.max(aMin, bMin));
+    const minSpan = Math.max(1, Math.min(aMax - aMin, bMax - bMin));
+    if (inter / minSpan >= 0.45) {
+      overlapCount++;
     }
   }
 
-  return reversals >= 3;
+  const requiredOverlaps = sensitivity === 'strict' ? 3 : 2;
+  return overlapCount >= requiredOverlaps;
+}
+
+/**
+ * Selects elements genuinely crossed back-and-forth multiple times by a scribble gesture,
+ * preventing accidental single-graze erases and protecting pasted/embedded images.
+ */
+export function findScribbleErasedElementIds(
+  elements: readonly CloverElement[],
+  scribblePoints: PointTuple[],
+  viewportScale = 1,
+  sensitivity: ScribbleSensitivity = 'strict'
+): Set<string> {
+  const hitIds = new Set<string>();
+  if (scribblePoints.length === 0 || elements.length === 0) return hitIds;
+
+  const safeScale = Math.max(0.25, viewportScale);
+  const hitRadius = (sensitivity === 'strict' ? 8 : 11) / safeScale;
+  const minHitSpacing = Math.max(8, 12 / safeScale);
+  const smallEnclosedDiag = 32 / safeScale;
+  const baseRequiredHits = sensitivity === 'strict' ? 3 : 2;
+
+  let sMinX = Infinity;
+  let sMinY = Infinity;
+  let sMaxX = -Infinity;
+  let sMaxY = -Infinity;
+  for (const [px, py] of scribblePoints) {
+    if (px < sMinX) sMinX = px;
+    if (py < sMinY) sMinY = py;
+    if (px > sMaxX) sMaxX = px;
+    if (py > sMaxY) sMaxY = py;
+  }
+
+  for (const el of elements) {
+    if (el.type === 'image') continue;
+
+    const b = getElementBounds(el);
+    const overlapsBox =
+      b.maxX >= sMinX - hitRadius &&
+      b.minX <= sMaxX + hitRadius &&
+      b.maxY >= sMinY - hitRadius &&
+      b.minY <= sMaxY + hitRadius;
+    if (!overlapsBox) continue;
+
+    const elDiag = Math.hypot(b.maxX - b.minX, b.maxY - b.minY);
+    const isSmallAndEnclosed =
+      elDiag <= smallEnclosedDiag &&
+      b.minX >= sMinX - hitRadius &&
+      b.maxX <= sMaxX + hitRadius &&
+      b.minY >= sMinY - hitRadius &&
+      b.maxY <= sMaxY + hitRadius;
+    const neededHits = isSmallAndEnclosed ? 1 : baseRequiredHits;
+
+    let hits = 0;
+    let lastHitX = 0;
+    let lastHitY = 0;
+    for (const [px, py] of scribblePoints) {
+      if (hits > 0 && Math.hypot(px - lastHitX, py - lastHitY) < minHitSpacing) {
+        continue;
+      }
+      if (hitTestElement(el, px, py, hitRadius)) {
+        hits++;
+        lastHitX = px;
+        lastHitY = py;
+        if (hits >= neededHits) {
+          hitIds.add(el.id);
+          break;
+        }
+      }
+    }
+  }
+
+  return hitIds;
 }

@@ -10,6 +10,8 @@ export type RedactMode = 'blur' | 'pixelate' | 'solid';
 
 export type EraserMode = 'stroke' | 'partial';
 
+export type ScribbleSensitivity = 'strict' | 'balanced';
+
 export type PaperTemplate = 'blank' | 'lined' | 'grid' | 'dot-grid' | 'cornell';
 
 export type OcrProvider = 'offline-builtin' | 'gemini' | 'openai-compatible' | 'manual';
@@ -320,6 +322,7 @@ export interface CloverInkSettings {
   pointerSize: number;
   straightHighlighter: boolean;
   scribbleToErase: boolean;
+  scribbleSensitivity: ScribbleSensitivity;
   showImageHoverButton: boolean;
   enableMobileClipboardPaste: boolean;
   simplificationTolerance: number;
@@ -354,6 +357,7 @@ export const DEFAULT_SETTINGS: CloverInkSettings = {
   pointerSize: 12,
   straightHighlighter: true,
   scribbleToErase: true,
+  scribbleSensitivity: 'strict',
   showImageHoverButton: true,
   enableMobileClipboardPaste: true,
   simplificationTolerance: 0,

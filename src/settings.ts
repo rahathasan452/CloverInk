@@ -16,6 +16,7 @@ import {
   PenType,
   PointerStyle,
   SaveLocationMode,
+  ScribbleSensitivity,
   TOOLBAR_ITEM_LABELS,
   normalizeToolbarItems,
 } from './types';
@@ -264,6 +265,11 @@ export class CloverInkSettingTab extends PluginSettingTab {
     } else if (key === 'pointerStyle') {
       this.plugin.settings.pointerStyle = value as PointerStyle;
       needsRefresh = true;
+    } else if (key === 'scribbleToErase') {
+      this.plugin.settings.scribbleToErase = Boolean(value);
+      needsRefresh = true;
+    } else if (key === 'scribbleSensitivity') {
+      this.plugin.settings.scribbleSensitivity = value as ScribbleSensitivity;
     } else if (key === 'toolbarPosition') {
       this.plugin.settings.toolbarPosition = value as 'top' | 'bottom';
       this.plugin.settings.toolbarFloatingPos = null;
@@ -495,10 +501,23 @@ export class CloverInkSettingTab extends PluginSettingTab {
           },
           {
             name: 'Scribble-to-erase gesture',
-            desc: 'Rapidly scribble back and forth over ink strokes to erase them without switching tools.',
+            desc: 'Rapidly scribble back and forth with a pen to erase ink without switching tools (disabled on Pencil and protects pasted images).',
             control: {
               type: 'toggle',
               key: 'scribbleToErase',
+            },
+          },
+          {
+            name: 'Scribble-to-erase sensitivity',
+            desc: 'Strict requires deliberate dense back-and-forth scratching to avoid erasing cursive handwriting or sketches.',
+            visible: () => this.plugin.settings.scribbleToErase,
+            control: {
+              type: 'dropdown',
+              key: 'scribbleSensitivity',
+              options: {
+                strict: 'Strict (recommended)',
+                balanced: 'Balanced',
+              },
             },
           },
           {
@@ -961,15 +980,33 @@ export class CloverInkSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Scribble-to-erase gesture')
-      .setDesc('Rapidly scribble back and forth over ink strokes to erase them without switching tools.')
+      .setDesc('Rapidly scribble back and forth with a pen to erase ink without switching tools (disabled on Pencil and protects pasted images).')
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.scribbleToErase)
           .onChange((value) => {
             this.plugin.settings.scribbleToErase = value;
-            void this.plugin.saveSettings();
+            void this.plugin.saveSettings().then(() => {
+              this.renderFallbackSettings();
+            });
           })
       );
+
+    if (this.plugin.settings.scribbleToErase) {
+      new Setting(containerEl)
+        .setName('Scribble-to-erase sensitivity')
+        .setDesc('Strict requires deliberate dense back-and-forth scratching to avoid erasing cursive handwriting or sketches.')
+        .addDropdown((dropdown) =>
+          dropdown
+            .addOption('strict', 'Strict (recommended)')
+            .addOption('balanced', 'Balanced')
+            .setValue(this.plugin.settings.scribbleSensitivity)
+            .onChange((value) => {
+              this.plugin.settings.scribbleSensitivity = value as ScribbleSensitivity;
+              void this.plugin.saveSettings();
+            })
+        );
+    }
 
     new Setting(containerEl)
       .setName('Draw and hold smart shape snap')

@@ -38,7 +38,7 @@ import {
   getDocumentCanvasSize,
   renderDocumentToCanvas,
 } from '../engine/renderer';
-import { isScribbleEraseGesture, recognizeSmartShape } from '../engine/shapeRecognition';
+import { isScribbleEraseGesture, findScribbleErasedElementIds, recognizeSmartShape } from '../engine/shapeRecognition';
 import {
   TextListKind,
   detectActiveListKind,
@@ -3816,32 +3816,22 @@ export class CloverCanvasEditor {
         this.draftElement = null;
         this.currentStrokePoints = [];
 
-        // Scribble-to-erase gesture check on Pen strokes
+        // Scribble-to-erase gesture check on Ink/Ballpoint Pen strokes (disabled on Pencil sketching)
         if (
           this.activeTool === 'pen' &&
+          this.penType !== 'pencil' &&
           this.settings.scribbleToErase &&
-          isScribbleEraseGesture(rawPoints)
+          isScribbleEraseGesture(rawPoints, {
+            sensitivity: this.settings.scribbleSensitivity,
+            viewportScale: this.scale,
+          })
         ) {
-          let sMinX = Infinity;
-          let sMinY = Infinity;
-          let sMaxX = -Infinity;
-          let sMaxY = -Infinity;
-          for (const [px, py] of rawPoints) {
-            if (px < sMinX) sMinX = px;
-            if (py < sMinY) sMinY = py;
-            if (px > sMaxX) sMaxX = px;
-            if (py > sMaxY) sMaxY = py;
-          }
-          const hitIds = new Set<string>();
-          for (const el of this.doc.elements) {
-            const b = getElementBounds(el);
-            const overlapsBox =
-              b.maxX >= sMinX && b.minX <= sMaxX && b.maxY >= sMinY && b.minY <= sMaxY;
-            if (!overlapsBox) continue;
-            if (rawPoints.some(([px, py]) => hitTestElement(el, px, py, 14 / this.scale))) {
-              hitIds.add(el.id);
-            }
-          }
+          const hitIds = findScribbleErasedElementIds(
+            this.doc.elements,
+            rawPoints,
+            this.scale,
+            this.settings.scribbleSensitivity
+          );
           if (hitIds.size > 0) {
             this.showSnapHint('Scribble erased');
             this.commitDocumentChange({
