@@ -104,7 +104,57 @@ export class CloverInkSettingTab extends PluginSettingTab {
       );
   }
 
+  private renderCleanupRow(setting: Setting): void {
+    setting
+      .setName('Superseded originals and legacy backups')
+      .setDesc('Scanning vault...');
+
+    const updateDesc = (info: {
+      unusedOriginals: { path: string }[];
+      unusedOriginalBytes: number;
+      legacyBackupPaths: string[];
+      legacyBackupBytes: number;
+    }) => {
+      const parts: string[] = [];
+      parts.push(
+        `${info.unusedOriginals.length} unlinked original(s) (${formatBytes(info.unusedOriginalBytes)}) superseded by self-contained -annotated copies`
+      );
+      if (info.legacyBackupPaths.length > 0) {
+        parts.push(
+          `${info.legacyBackupPaths.length} legacy backup(s) (${formatBytes(info.legacyBackupBytes)})`
+        );
+      }
+      setting.setDesc(`${parts.join('; ')}. Moves unlinked originals to Obsidian Trash.`);
+    };
+
+    void this.plugin.storage.inspectVaultCleanup().then(updateDesc);
+
+    setting.addButton((btn) =>
+      btn.setButtonText('Clean up').onClick(() => {
+        void (async () => {
+          btn.setDisabled(true);
+          try {
+            const res = await this.plugin.storage.runVaultCleanup();
+            const totalRemoved = res.trashedOriginals + res.removedBackups;
+            new Notice(
+              totalRemoved > 0
+                ? `Cleaned ${res.trashedOriginals} unused original(s) and ${res.removedBackups} legacy backup(s) (${formatBytes(res.freedBytes)} freed).`
+                : 'No unlinked originals or legacy backups found.'
+            );
+            const updated = await this.plugin.storage.inspectVaultCleanup();
+            updateDesc(updated);
+          } finally {
+            btn.setDisabled(false);
+          }
+        })();
+      })
+    );
+  }
+
   getControlValue(key: string): unknown {
+    if (key === 'pastedImageMaxDimension') {
+      return String(this.plugin.settings.pastedImageMaxDimension ?? 4096);
+    }
     return (this.plugin.settings as unknown as Record<string, unknown>)[key];
   }
 
@@ -116,6 +166,10 @@ export class CloverInkSettingTab extends PluginSettingTab {
       settingsObj[key] = value.trim() || '-annotated';
     } else if (key === 'customSaveFolder' && typeof value === 'string') {
       settingsObj[key] = value.trim() || 'CloverInk';
+    } else if (key === 'pastedImageMaxDimension') {
+      const parsed = Number(value);
+      this.plugin.settings.pastedImageMaxDimension =
+        Number.isFinite(parsed) && parsed >= 0 ? parsed : 4096;
     } else if (key === 'ocrOfflineLang' && typeof value === 'string') {
       settingsObj[key] = value.trim() || 'eng';
       needsRefresh = true;
@@ -197,7 +251,7 @@ export class CloverInkSettingTab extends PluginSettingTab {
           },
           {
             name: 'Show annotate button on images',
-            desc: 'Show floating draw and expand buttons on images in reading view and live preview.',
+            desc: 'Show floating draw, crisp zoom, and full-editor buttons on images in reading view and live preview.',
             control: {
               type: 'toggle',
               key: 'showImageHoverButton',
@@ -444,6 +498,26 @@ export class CloverInkSettingTab extends PluginSettingTab {
               placeholder: 'CloverInk',
             },
           },
+          {
+            name: 'Pasted image max resolution',
+            desc: 'Controls maximum width/height when pasting images onto a canvas. Annotated copies also embed originals for lossless re-editing.',
+            control: {
+              type: 'dropdown',
+              key: 'pastedImageMaxDimension',
+              options: {
+                '4096': '4096 px (Crisp 4K — recommended)',
+                '2048': '2048 px (Smaller files)',
+                '0': 'Original full size',
+              },
+            },
+          },
+          {
+            name: 'Superseded originals and legacy backups',
+            desc: 'Inspect and clean up unlinked originals whose -annotated copies are already self-contained.',
+            render: (setting) => {
+              this.renderCleanupRow(setting);
+            },
+          },
         ],
       },
       {
@@ -612,7 +686,7 @@ export class CloverInkSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Show annotate button on images')
-      .setDesc('Show floating draw and expand buttons on images in reading view and live preview.')
+      .setDesc('Show floating draw, crisp zoom, and full-editor buttons on images in reading view and live preview.')
       .addToggle((toggle) =>
         toggle
           .setValue(this.plugin.settings.showImageHoverButton)
@@ -894,6 +968,26 @@ export class CloverInkSettingTab extends PluginSettingTab {
             })
         );
     }
+
+    new Setting(containerEl)
+      .setName('Pasted image max resolution')
+      .setDesc('Controls maximum width/height when pasting images onto a canvas. Annotated copies also embed originals for lossless re-editing.')
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption('4096', '4096 px (Crisp 4K — recommended)')
+          .addOption('2048', '2048 px (Smaller files)')
+          .addOption('0', 'Original full size')
+          .setValue(String(this.plugin.settings.pastedImageMaxDimension ?? 4096))
+          .onChange((value) => {
+            const parsed = Number(value);
+            this.plugin.settings.pastedImageMaxDimension =
+              Number.isFinite(parsed) && parsed >= 0 ? parsed : 4096;
+            void this.plugin.saveSettings();
+          })
+      );
+
+    const cleanupSetting = new Setting(containerEl);
+    this.renderCleanupRow(cleanupSetting);
 
     new Setting(containerEl).setName('OCR (image and handwriting)').setHeading();
 

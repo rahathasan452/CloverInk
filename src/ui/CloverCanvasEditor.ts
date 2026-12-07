@@ -51,6 +51,7 @@ import {
   readImageFromSystemClipboard,
   snapshotDataTransfer,
 } from '../storage/clipboardImage';
+import { EmbeddedOriginalImage } from '../storage/pngMetadata';
 import { VaultStorageService } from '../storage/vaultStorage';
 import {
   CloverElement,
@@ -83,6 +84,7 @@ export interface CloverCanvasEditorOptions {
   containerEl: HTMLElement;
   doc: CloverInkDocument;
   baseImage: HTMLImageElement | null;
+  originalImage?: EmbeddedOriginalImage | null;
   targetFile: TFile | null;
   sourceNotePath?: string;
   settings: CloverInkSettings;
@@ -120,6 +122,7 @@ export class CloverCanvasEditor {
   private rootEl: HTMLElement;
   private doc: CloverInkDocument;
   private baseImage: HTMLImageElement | null;
+  private originalImage: EmbeddedOriginalImage | null;
   private targetFile: TFile | null;
   private sourceNotePath?: string;
   private settings: CloverInkSettings;
@@ -261,6 +264,7 @@ export class CloverCanvasEditor {
     this.rootEl = options.containerEl;
     this.doc = options.doc;
     this.baseImage = options.baseImage;
+    this.originalImage = options.originalImage ?? null;
     this.targetFile = options.targetFile;
     this.sourceNotePath = options.sourceNotePath;
     this.settings = options.settings;
@@ -2601,7 +2605,11 @@ export class CloverCanvasEditor {
   }
 
   private async insertImageBufferOnCanvas(buffer: ArrayBuffer, mimeType: string): Promise<void> {
-    const payload = await prepareEmbeddedImagePayload(buffer, mimeType, 2048);
+    const maxDim =
+      typeof this.settings.pastedImageMaxDimension === 'number'
+        ? this.settings.pastedImageMaxDimension
+        : 4096;
+    const payload = await prepareEmbeddedImagePayload(buffer, mimeType, maxDim);
     if (!payload) {
       new Notice('Could not decode image.');
       return;
@@ -4675,7 +4683,8 @@ export class CloverCanvasEditor {
           this.baseImage,
           'annotated-copy',
           savedFile,
-          this.sourceNotePath
+          this.sourceNotePath,
+          this.originalImage
         );
       }
       if (this.settings.ocrWriteMarkdownComment) {
@@ -4711,8 +4720,9 @@ export class CloverCanvasEditor {
       this.targetFile = saved;
       this.doc.updatedAt = Date.now();
       this.setDirty(false);
+      let embeddedInNote = true;
       if (isNew) {
-        await this.storage.insertEmbedInActiveNote(saved, this.sourceNotePath);
+        embeddedInNote = await this.storage.insertEmbedInActiveNote(saved, this.sourceNotePath);
       }
       if (this.doc.ocrText && this.settings.ocrWriteMarkdownComment) {
         await this.storage.syncOcrCommentInNote(saved, this.doc.ocrText, this.sourceNotePath);
@@ -4720,7 +4730,14 @@ export class CloverCanvasEditor {
       if (!skipAutoOcr) {
         await this.runAutoOcrAfterSave(saved);
       }
-      new Notice(`Saved handwritten note: ${saved.name}`);
+      if (isNew && !embeddedInNote) {
+        new Notice(
+          `Saved note to ${saved.path} (no active Markdown note open to embed into)`,
+          6000
+        );
+      } else {
+        new Notice(`Saved handwritten note: ${saved.name}`);
+      }
       this.onSaved?.(saved, this.doc);
       if (closeAfter) {
         this.onCloseRequest?.();
@@ -4756,7 +4773,8 @@ export class CloverCanvasEditor {
         this.baseImage,
         'annotated-copy',
         originalFile,
-        this.sourceNotePath
+        this.sourceNotePath,
+        this.originalImage
       );
       this.doc = res.updatedDoc;
       this.targetFile = res.file;
@@ -4771,8 +4789,10 @@ export class CloverCanvasEditor {
         this.onCloseRequest?.();
       }
 
-      if (updateNoteLink && res.file.path !== originalFile.path) {
-        await this.storage.insertEmbedInActiveNote(
+      const createdNewCopy = res.file.path !== originalFile.path;
+      let linkUpdated = false;
+      if (updateNoteLink && createdNewCopy) {
+        linkUpdated = await this.storage.insertEmbedInActiveNote(
           res.file,
           this.sourceNotePath,
           originalFile
@@ -4788,7 +4808,15 @@ export class CloverCanvasEditor {
         });
       }
 
-      new Notice(`Saved annotated copy: ${res.file.name}`);
+      if (createdNewCopy) {
+        new Notice(
+          linkUpdated
+            ? `Saved ${res.file.name} (note updated; original kept untouched)`
+            : `Saved annotated copy: ${res.file.name} (original ${originalFile.name} kept untouched)`
+        );
+      } else {
+        new Notice(`Saved: ${res.file.name}`);
+      }
     } catch (err) {
       new Notice(`Failed to save image: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -4798,6 +4826,7 @@ export class CloverCanvasEditor {
   }
 
   public destroy(): void {
+    if (this.destroyed) return;
     this.destroyed = true;
     this.clearHoldTimer();
     if (this.snapHintTimer !== null) {

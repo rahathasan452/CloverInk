@@ -524,7 +524,8 @@ export default class CloverInkPlugin extends Plugin {
             loaded.baseImage,
             'annotated-copy',
             file,
-            activeMdPath
+            activeMdPath,
+            loaded.originalImage
           );
         }
         new Notice('Saved OCR transcript.');
@@ -555,6 +556,13 @@ export default class CloverInkPlugin extends Plugin {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, saved);
     if (!Array.isArray(this.settings.penPresets) || this.settings.penPresets.length === 0) {
       this.settings.penPresets = DEFAULT_PEN_PRESETS.map((p) => ({ ...p }));
+    }
+    if (
+      typeof this.settings.pastedImageMaxDimension !== 'number' ||
+      !Number.isFinite(this.settings.pastedImageMaxDimension) ||
+      this.settings.pastedImageMaxDimension < 0
+    ) {
+      this.settings.pastedImageMaxDimension = DEFAULT_SETTINGS.pastedImageMaxDimension;
     }
     this.settings.toolbarItems = normalizeToolbarItems(saved?.toolbarItems);
   }

@@ -99,12 +99,12 @@ export const DEFAULT_TOOLBAR_ITEMS: ToolbarItemConfig[] = [
   { id: 'style', visible: true },
   { id: 'lasso', visible: true },
   { id: 'text', visible: true },
-  { id: 'image', visible: false },
-  { id: 'shapes', visible: false },
+  { id: 'image', visible: true },
+  { id: 'shapes', visible: true },
   { id: 'redact', visible: false },
   { id: 'crop', visible: false },
   { id: 'margins', visible: false },
-  { id: 'template', visible: false },
+  { id: 'template', visible: true },
   { id: 'theme', visible: false },
   { id: 'pan', visible: false },
   { id: 'palm', visible: false },
@@ -304,6 +304,7 @@ export interface CloverInkSettings {
   annotatedCopySuffix: string;
   saveLocationMode: SaveLocationMode;
   customSaveFolder: string;
+  pastedImageMaxDimension: number;
   defaultPenOnlyMode: boolean;
   defaultAdaptToTheme: boolean;
   defaultPaperTemplate: PaperTemplate;
@@ -337,6 +338,7 @@ export const DEFAULT_SETTINGS: CloverInkSettings = {
   annotatedCopySuffix: '-annotated',
   saveLocationMode: 'obsidian-default',
   customSaveFolder: 'CloverInk',
+  pastedImageMaxDimension: 4096,
   defaultPenOnlyMode: false,
   defaultAdaptToTheme: true,
   defaultPaperTemplate: 'dot-grid',

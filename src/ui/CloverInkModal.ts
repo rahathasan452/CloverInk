@@ -10,6 +10,7 @@ export class CloverInkModal extends Modal {
   private sourceNotePath?: string;
   private editor: CloverCanvasEditor | null = null;
   private closed = false;
+  private discardOnClose = false;
 
   constructor(
     app: App,
@@ -34,6 +35,7 @@ export class CloverInkModal extends Modal {
           }
         },
         onDiscard: () => {
+          this.discardOnClose = true;
           this.close();
         },
       }).open();
@@ -44,8 +46,13 @@ export class CloverInkModal extends Modal {
 
   async onOpen(): Promise<void> {
     this.closed = false;
+    this.discardOnClose = false;
     this.modalEl.addClass('cloverink-modal-container');
     this.contentEl.empty();
+    this.scope.register([], 'Escape', () => {
+      this.requestClose();
+      return false;
+    });
 
     if (this.targetFile) {
       try {
@@ -59,6 +66,7 @@ export class CloverInkModal extends Modal {
           containerEl: this.contentEl,
           doc: loaded.doc,
           baseImage: loaded.baseImage,
+          originalImage: loaded.originalImage,
           targetFile: this.targetFile,
           sourceNotePath: this.sourceNotePath,
           settings: this.plugin.settings,
@@ -109,8 +117,17 @@ export class CloverInkModal extends Modal {
 
   onClose(): void {
     this.closed = true;
-    this.editor?.destroy();
+    const editor = this.editor;
     this.editor = null;
+    if (editor) {
+      if (!this.discardOnClose && editor.isDirty()) {
+        void editor.saveNow().finally(() => {
+          editor.destroy();
+        });
+      } else {
+        editor.destroy();
+      }
+    }
     this.contentEl.empty();
   }
 }

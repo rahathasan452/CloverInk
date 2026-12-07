@@ -4,6 +4,7 @@ import {
   isolateOverlayActionsBar,
   OverlayEventLike,
   OverlayEventTargetLike,
+  shouldShowOverlayForImageSize,
 } from '../src/ui/overlayEvents';
 
 interface MockEvent extends OverlayEventLike {
@@ -159,5 +160,15 @@ describe('overlayEvents', () => {
     expect(downEv.defaultPrevented).toBe(true);
     expect(dblEv.defaultPrevented).toBe(true);
     expect(leakedEvents).toEqual([]);
+  });
+
+  it('shows overlay only on reasonably sized images and hides tiny icons/unloaded boxes', () => {
+    expect(shouldShowOverlayForImageSize(32, 32, 32, 32)).toBe(false);
+    expect(shouldShowOverlayForImageSize(150, 48, 150, 48)).toBe(false);
+    expect(shouldShowOverlayForImageSize(240, 180, 240, 180)).toBe(true);
+    // Uses natural size fallback before layout width stabilizes
+    expect(shouldShowOverlayForImageSize(0, 0, 800, 600)).toBe(true);
+    expect(shouldShowOverlayForImageSize(0, 0, 24, 24)).toBe(false);
+    expect(shouldShowOverlayForImageSize(0, 0, 0, 0)).toBe(false);
   });
 });

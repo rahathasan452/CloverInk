@@ -1,7 +1,13 @@
 import { CloverInkDocument } from '../types';
 
+export interface EmbeddedOriginalImage {
+  bytes: ArrayBuffer;
+  mimeType: string;
+}
+
 const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const CLOVER_KEYWORD = 'cloverInkData';
+const CLOVER_ORIG_CHUNK = 'clOr';
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -102,6 +108,32 @@ function buildCloverItxtChunk(jsonText: string): Uint8Array {
   return raw;
 }
 
+function isCloverOriginalChunk(chunk: PngChunk): boolean {
+  return chunk.type === CLOVER_ORIG_CHUNK;
+}
+
+function buildCloverOriginalChunk(orig: EmbeddedOriginalImage): Uint8Array {
+  const mimeBytes = new TextEncoder().encode(orig.mimeType || 'image/png');
+  const origBytes = new Uint8Array(orig.bytes);
+  const dataLen = mimeBytes.length + 1 + origBytes.length;
+  const raw = new Uint8Array(12 + dataLen);
+  const view = new DataView(raw.buffer);
+
+  view.setUint32(0, dataLen, false);
+  raw[4] = CLOVER_ORIG_CHUNK.charCodeAt(0);
+  raw[5] = CLOVER_ORIG_CHUNK.charCodeAt(1);
+  raw[6] = CLOVER_ORIG_CHUNK.charCodeAt(2);
+  raw[7] = CLOVER_ORIG_CHUNK.charCodeAt(3);
+
+  raw.set(mimeBytes, 8);
+  raw[8 + mimeBytes.length] = 0;
+  raw.set(origBytes, 8 + mimeBytes.length + 1);
+
+  const crc = crc32(raw.subarray(4, 8 + dataLen));
+  view.setUint32(8 + dataLen, crc, false);
+  return raw;
+}
+
 function concatPngChunks(chunks: Uint8Array[]): ArrayBuffer {
   let total = PNG_SIGNATURE.length;
   for (const chunk of chunks) {
@@ -119,7 +151,8 @@ function concatPngChunks(chunks: Uint8Array[]): ArrayBuffer {
 
 export function embedCloverDataInPng(
   pngBuffer: ArrayBuffer,
-  doc: CloverInkDocument
+  doc: CloverInkDocument,
+  originalImage?: EmbeddedOriginalImage | null
 ): ArrayBuffer {
   const bytes = new Uint8Array(pngBuffer);
   const chunks = parsePngChunks(bytes);
@@ -128,15 +161,22 @@ export function embedCloverDataInPng(
   }
 
   const itxtChunk = buildCloverItxtChunk(JSON.stringify(doc));
+  const origChunk =
+    originalImage && originalImage.bytes.byteLength > 0
+      ? buildCloverOriginalChunk(originalImage)
+      : null;
   const outChunks: Uint8Array[] = [];
   let inserted = false;
 
   for (const chunk of chunks) {
-    if (isCloverItxtChunk(chunk)) {
+    if (isCloverItxtChunk(chunk) || isCloverOriginalChunk(chunk)) {
       continue;
     }
     if (chunk.type === 'IEND' && !inserted) {
       outChunks.push(itxtChunk);
+      if (origChunk) {
+        outChunks.push(origChunk);
+      }
       inserted = true;
     }
     outChunks.push(chunk.raw);
@@ -144,9 +184,37 @@ export function embedCloverDataInPng(
 
   if (!inserted) {
     outChunks.push(itxtChunk);
+    if (origChunk) {
+      outChunks.push(origChunk);
+    }
   }
 
   return concatPngChunks(outChunks);
+}
+
+export function extractCloverOriginalFromPng(
+  pngBuffer: ArrayBuffer
+): EmbeddedOriginalImage | null {
+  const bytes = new Uint8Array(pngBuffer);
+  const chunks = parsePngChunks(bytes);
+  if (!chunks) return null;
+
+  for (const chunk of chunks) {
+    if (!isCloverOriginalChunk(chunk)) continue;
+    const data = chunk.data;
+    const nulIdx = data.indexOf(0);
+    if (nulIdx <= 0 || nulIdx + 1 >= data.length) return null;
+    const mimeType = new TextDecoder('utf-8').decode(data.subarray(0, nulIdx));
+    const slice = data.subarray(nulIdx + 1);
+    const copy = new Uint8Array(slice.length);
+    copy.set(slice);
+    return {
+      bytes: copy.buffer,
+      mimeType: mimeType || 'image/png',
+    };
+  }
+
+  return null;
 }
 
 export function extractCloverDataFromPng(pngBuffer: ArrayBuffer): CloverInkDocument | null {
@@ -188,6 +256,8 @@ export function stripCloverDataFromPng(pngBuffer: ArrayBuffer): ArrayBuffer {
   const chunks = parsePngChunks(bytes);
   if (!chunks) return pngBuffer;
 
-  const filtered = chunks.filter((c) => !isCloverItxtChunk(c)).map((c) => c.raw);
+  const filtered = chunks
+    .filter((c) => !isCloverItxtChunk(c) && !isCloverOriginalChunk(c))
+    .map((c) => c.raw);
   return concatPngChunks(filtered);
 }

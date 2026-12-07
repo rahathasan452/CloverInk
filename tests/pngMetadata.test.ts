@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   embedCloverDataInPng,
   extractCloverDataFromPng,
+  extractCloverOriginalFromPng,
   stripCloverDataFromPng,
 } from '../src/storage/pngMetadata';
 import { createEmptyDocument } from '../src/types';
@@ -91,6 +92,40 @@ describe('pngMetadata', () => {
     const stripped = stripCloverDataFromPng(embedded);
 
     expect(extractCloverDataFromPng(stripped)).toBeNull();
+  });
+
+  it('embeds, extracts, and strips self-contained original image bytes (clOr chunk)', () => {
+    const png = createMinimalValidPng();
+    const doc = createEmptyDocument('image-annotation', 800, 600, false);
+    const origBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]).buffer;
+
+    const first = embedCloverDataInPng(png, doc, {
+      bytes: origBytes,
+      mimeType: 'image/jpeg',
+    });
+    const extractedDoc = extractCloverDataFromPng(first);
+    const extractedOrig = extractCloverOriginalFromPng(first);
+
+    expect(extractedDoc?.id).toBe(doc.id);
+    expect(extractedOrig).not.toBeNull();
+    expect(extractedOrig?.mimeType).toBe('image/jpeg');
+    expect(Array.from(new Uint8Array(extractedOrig!.bytes))).toEqual([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+
+    // Re-embedding updates original without duplicating clOr chunks
+    const nextOrig = new Uint8Array([9, 8, 7]).buffer;
+    const second = embedCloverDataInPng(first, doc, {
+      bytes: nextOrig,
+      mimeType: 'image/webp',
+    });
+    const extractedOrig2 = extractCloverOriginalFromPng(second);
+    expect(extractedOrig2?.mimeType).toBe('image/webp');
+    expect(Array.from(new Uint8Array(extractedOrig2!.bytes))).toEqual([9, 8, 7]);
+    const text = new TextDecoder('latin1').decode(new Uint8Array(second));
+    expect(text.match(/clOr/g)).toHaveLength(1);
+
+    const stripped = stripCloverDataFromPng(second);
+    expect(extractCloverDataFromPng(stripped)).toBeNull();
+    expect(extractCloverOriginalFromPng(stripped)).toBeNull();
   });
 
   it('returns null for non-PNG buffers', () => {

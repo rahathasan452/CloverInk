@@ -1,8 +1,13 @@
-import { App, MarkdownPostProcessorContext, TFile, setIcon, setTooltip } from 'obsidian';
+import { App, MarkdownPostProcessorContext, Platform, TFile, setIcon, setTooltip } from 'obsidian';
 import type CloverInkPlugin from '../main';
 import { isAdaptiveCloverSvg } from '../storage/svgCodec';
 import { CloverCanvasEditor } from './CloverCanvasEditor';
-import { bindOverlayActionButton, isolateOverlayActionsBar } from './overlayEvents';
+import { UnsavedChangesModal } from './UnsavedChangesModal';
+import {
+  bindOverlayActionButton,
+  isolateOverlayActionsBar,
+  shouldShowOverlayForImageSize,
+} from './overlayEvents';
 
 const SUPPORTED_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg']);
 
@@ -24,6 +29,8 @@ export class ImageOverlayManager {
   private observer: MutationObserver | null = null;
   private scanTimer: number | null = null;
   private readonly instanceId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  private activeMobileReveal: HTMLElement | null = null;
+  private mobileTapBound = new WeakSet<HTMLElement>();
 
   constructor(app: App, plugin: CloverInkPlugin) {
     this.app = app;
@@ -38,10 +45,14 @@ export class ImageOverlayManager {
       }
     );
 
-    // Live Preview observer (only re-scan when new image embeds appear)
+    // Live Preview observer (re-scan new embeds & flush detached inline sessions)
     this.observer = new MutationObserver((mutations) => {
       let needsScan = false;
+      let hasRemovals = false;
       for (const m of mutations) {
+        if (m.removedNodes.length > 0 && this.activeInline.size > 0) {
+          hasRemovals = true;
+        }
         if (m.addedNodes.length === 0) continue;
         for (const node of Array.from(m.addedNodes)) {
           if (!node.instanceOf(HTMLElement)) continue;
@@ -57,7 +68,9 @@ export class ImageOverlayManager {
             break;
           }
         }
-        if (needsScan) break;
+      }
+      if (hasRemovals) {
+        this.pruneDetachedInlineSessions();
       }
       if (!needsScan) return;
       this.scheduleScan();
@@ -69,13 +82,44 @@ export class ImageOverlayManager {
     });
 
     this.plugin.registerEvent(
-      this.app.workspace.on('active-leaf-change', () => this.scheduleScan())
+      this.app.workspace.on('active-leaf-change', () => {
+        this.pruneDetachedInlineSessions();
+        this.scheduleScan();
+      })
     );
     this.plugin.registerEvent(
-      this.app.workspace.on('layout-change', () => this.scheduleScan())
+      this.app.workspace.on('layout-change', () => {
+        this.pruneDetachedInlineSessions();
+        this.scheduleScan();
+      })
     );
 
+    if (Platform.isMobile) {
+      this.plugin.registerDomEvent(document, 'click', (e) => {
+        if (!this.activeMobileReveal) return;
+        const target = e.target as Node | null;
+        if (!target || !this.activeMobileReveal.contains(target)) {
+          this.activeMobileReveal.removeClass('is-mobile-revealed');
+          this.activeMobileReveal = null;
+        }
+      });
+    }
+
     this.scanWorkspaceEmbeds();
+  }
+
+  private pruneDetachedInlineSessions(): void {
+    for (const [embedEl, session] of Array.from(this.activeInline.entries())) {
+      if (embedEl.isConnected && session.hostEl.isConnected) continue;
+      this.activeInline.delete(embedEl);
+      if (session.editor.isDirty()) {
+        void session.editor.saveNow().finally(() => {
+          session.editor.destroy();
+        });
+      } else {
+        session.editor.destroy();
+      }
+    }
   }
 
   private scheduleScan(): void {
@@ -144,7 +188,54 @@ export class ImageOverlayManager {
       return;
     }
 
+    if (embedEl.closest('.hover-popover, .popover, .suggestion-container, .metadata-container')) {
+      return;
+    }
+
+    if (imgEl && !imgEl.complete) {
+      imgEl.addEventListener(
+        'load',
+        () => {
+          if (embedEl.isConnected) {
+            void this.enhanceEmbedElement(embedEl, sourcePath);
+          }
+        },
+        { once: true }
+      );
+    }
+
+    const rect = (imgEl || embedEl).getBoundingClientRect();
+    if (
+      !shouldShowOverlayForImageSize(
+        rect.width,
+        rect.height,
+        imgEl?.naturalWidth || 0,
+        imgEl?.naturalHeight || 0
+      )
+    ) {
+      embedEl.querySelectorAll('.cloverink-img-actions').forEach((node) => node.remove());
+      embedEl.removeClass('cloverink-embed-host');
+      embedEl.removeClass('is-mobile-revealed');
+      return;
+    }
+
     embedEl.addClass('cloverink-embed-host');
+    if (Platform.isMobile && !this.mobileTapBound.has(embedEl)) {
+      this.mobileTapBound.add(embedEl);
+      embedEl.addEventListener('click', (e) => {
+        const target = e.target as Node | null;
+        if (target && (target as Element).closest?.('.cloverink-img-actions, .cloverink-inline-host')) {
+          return;
+        }
+        if (this.activeInline.has(embedEl)) return;
+        const willShow = !embedEl.hasClass('is-mobile-revealed');
+        if (this.activeMobileReveal && this.activeMobileReveal !== embedEl) {
+          this.activeMobileReveal.removeClass('is-mobile-revealed');
+        }
+        embedEl.toggleClass('is-mobile-revealed', willShow);
+        this.activeMobileReveal = willShow ? embedEl : null;
+      });
+    }
     const existing = embedEl.querySelector('.cloverink-img-actions');
     if (existing && existing.getAttribute('data-cloverink-instance') === this.instanceId) {
       return;
@@ -253,6 +344,7 @@ export class ImageOverlayManager {
       containerEl: hostEl,
       doc: loaded.doc,
       baseImage: loaded.baseImage,
+      originalImage: loaded.originalImage,
       targetFile: file,
       sourceNotePath: sourcePath,
       settings: this.plugin.settings,
@@ -273,6 +365,21 @@ export class ImageOverlayManager {
         void this.plugin.openCloverEditor(currentFile, sourcePath);
       },
       onCloseRequest: () => {
+        if (editor.isDirty()) {
+          new UnsavedChangesModal({
+            app: this.app,
+            onSaveAndClose: async () => {
+              await editor.saveNow();
+              if (!editor.isDirty()) {
+                this.closeInlineEditor(embedEl);
+              }
+            },
+            onDiscard: () => {
+              this.closeInlineEditor(embedEl);
+            },
+          }).open();
+          return;
+        }
         this.closeInlineEditor(embedEl);
       },
     });

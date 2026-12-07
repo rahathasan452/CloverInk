@@ -66,7 +66,52 @@ const strokePathCache = new WeakMap<
 >();
 const graphitePatternCache = new Map<string, CanvasPattern>();
 const dotPatternCache = new Map<string, CanvasPattern>();
+const checkerPatternCache = new Map<string, CanvasPattern>();
 const embeddedImageCache = new Map<string, HTMLImageElement>();
+
+function drawTransparencyCheckerboard(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  darkMode: boolean
+): void {
+  const key = darkMode ? 'dark' : 'light';
+  let pattern = checkerPatternCache.get(key) || null;
+  const tileSize = 16;
+
+  if (!pattern && typeof createEl === 'function') {
+    const tile = createEl('canvas');
+    tile.width = tileSize * 2;
+    tile.height = tileSize * 2;
+    const tctx = tile.getContext('2d');
+    if (tctx) {
+      // Mid-neutral checkerboard so both dark ink and white ink remain legible in editor preview
+      const c1 = darkMode ? '#94a3b8' : '#f1f5f9';
+      const c2 = darkMode ? '#a3b1c2' : '#e2e8f0';
+      tctx.fillStyle = c1;
+      tctx.fillRect(0, 0, tileSize * 2, tileSize * 2);
+      tctx.fillStyle = c2;
+      tctx.fillRect(tileSize, 0, tileSize, tileSize);
+      tctx.fillRect(0, tileSize, tileSize, tileSize);
+      pattern = ctx.createPattern(tile, 'repeat');
+      if (pattern) {
+        checkerPatternCache.set(key, pattern);
+      }
+    }
+  }
+
+  ctx.save();
+  if (pattern) {
+    ctx.fillStyle = pattern;
+  } else {
+    ctx.fillStyle = darkMode ? '#94a3b8' : '#f1f5f9';
+  }
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = darkMode ? 'rgba(226, 232, 240, 0.35)' : 'rgba(15, 23, 42, 0.14)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, Math.max(0, width - 1), Math.max(0, height - 1));
+  ctx.restore();
+}
 
 function getOrLoadEmbeddedImage(
   dataUrl: string,
@@ -663,6 +708,8 @@ export function renderDocumentToCanvas(
     if (doc.backgroundColor && doc.backgroundColor !== 'transparent') {
       ctx.fillStyle = doc.backgroundColor;
       ctx.fillRect(0, 0, width, height);
+    } else if (options.transparentBackground && options.showPaperGrid) {
+      drawTransparencyCheckerboard(ctx, width, height, Boolean(options.darkModePreview));
     } else if (!options.transparentBackground) {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, width, height);
@@ -685,7 +732,7 @@ export function renderDocumentToCanvas(
       Boolean(options.transparentBackground) &&
       !options.showPaperGrid;
     const templateDark =
-      doc.kind === 'image-annotation' ? Boolean(options.darkModePreview) : darkPreview;
+      doc.kind === 'image-annotation' ? false : darkPreview;
     drawPaperTemplate(
       ctx,
       width,

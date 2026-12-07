@@ -9,14 +9,19 @@ import {
 } from '../types';
 import { replaceEmbedLinkInMarkdown } from './embedLink';
 import {
+  EmbeddedOriginalImage,
   embedCloverDataInPng,
   extractCloverDataFromPng,
+  extractCloverOriginalFromPng,
 } from './pngMetadata';
 import { parseCloverDataFromSvg, serializeDocumentToSvg } from './svgCodec';
+
+const MAX_EMBEDDED_ORIGINAL_BYTES = 16 * 1024 * 1024;
 
 export interface LoadedCloverTarget {
   doc: CloverInkDocument;
   baseImage: HTMLImageElement | null;
+  originalImage?: EmbeddedOriginalImage | null;
   isExistingCloverFile: boolean;
   dispose: () => void;
 }
@@ -169,6 +174,7 @@ export class VaultStorageService {
       return {
         doc,
         baseImage: img,
+        originalImage: { bytes: buf, mimeType: 'image/svg+xml' },
         isExistingCloverFile: false,
         dispose: revoke,
       };
@@ -179,9 +185,15 @@ export class VaultStorageService {
 
     if (embeddedDoc) {
       let baseBuf: ArrayBuffer | null = null;
-      let baseExt = ext;
+      let baseMime = getMimeFromExtension(ext);
 
-      if (embeddedDoc.backupOriginalPath) {
+      const embeddedOrig = extractCloverOriginalFromPng(currentBuf);
+      if (embeddedOrig && embeddedOrig.bytes.byteLength > 0) {
+        baseBuf = embeddedOrig.bytes;
+        baseMime = embeddedOrig.mimeType;
+      }
+
+      if (!baseBuf && embeddedDoc.backupOriginalPath) {
         const backupExists = await this.app.vault.adapter.exists(
           embeddedDoc.backupOriginalPath
         );
@@ -190,7 +202,7 @@ export class VaultStorageService {
             embeddedDoc.backupOriginalPath
           );
           const bExt = embeddedDoc.backupOriginalPath.split('.').pop();
-          if (bExt) baseExt = bExt;
+          if (bExt) baseMime = getMimeFromExtension(bExt);
         }
       }
 
@@ -198,43 +210,47 @@ export class VaultStorageService {
         const srcFile = this.app.vault.getFileByPath(embeddedDoc.sourceImagePath);
         if (srcFile && srcFile.path !== file.path) {
           baseBuf = await this.app.vault.readBinary(srcFile);
-          baseExt = srcFile.extension;
+          baseMime = getMimeFromExtension(srcFile.extension);
         }
       }
 
       if (baseBuf) {
-        const { img, revoke } = await decodeImageBuffer(
-          baseBuf,
-          getMimeFromExtension(baseExt)
-        );
+        const { img, revoke } = await decodeImageBuffer(baseBuf, baseMime);
         return {
           doc: embeddedDoc,
           baseImage: img,
+          originalImage: { bytes: baseBuf, mimeType: baseMime },
           isExistingCloverFile: true,
           dispose: revoke,
         };
       }
 
-      // Fallback: original missing; use current raster image as background without duplicating strokes
-      const { img, revoke } = await decodeImageBuffer(
-        currentBuf,
-        getMimeFromExtension(ext)
-      );
+      // Legacy fallback: pre-1.2.27 file missing both embedded clOr chunk and vault original;
+      // reset trimmed canvas bounds cleanly so the flattened PNG never stretches or distorts.
+      const fallbackMime = getMimeFromExtension(ext);
+      const { img, revoke } = await decodeImageBuffer(currentBuf, fallbackMime);
+      const resetDoc: CloverInkDocument = {
+        ...embeddedDoc,
+        width: img.naturalWidth || embeddedDoc.width,
+        height: img.naturalHeight || embeddedDoc.height,
+        margins: { top: 0, right: 0, bottom: 0, left: 0 },
+        imageRotation: 0,
+        flipX: false,
+        flipY: false,
+        elements: [],
+      };
+      delete resetDoc.crop;
       return {
-        doc: {
-          ...embeddedDoc,
-          elements: [],
-        },
+        doc: resetDoc,
         baseImage: img,
+        originalImage: { bytes: currentBuf, mimeType: fallbackMime },
         isExistingCloverFile: true,
         dispose: revoke,
       };
     }
 
-    const { img, revoke } = await decodeImageBuffer(
-      currentBuf,
-      getMimeFromExtension(ext)
-    );
+    const mime = getMimeFromExtension(ext);
+    const { img, revoke } = await decodeImageBuffer(currentBuf, mime);
     const doc = createEmptyDocument(
       'image-annotation',
       img.naturalWidth || 1200,
@@ -246,6 +262,7 @@ export class VaultStorageService {
     return {
       doc,
       baseImage: img,
+      originalImage: { bytes: currentBuf, mimeType: mime },
       isExistingCloverFile: false,
       dispose: revoke,
     };
@@ -302,12 +319,43 @@ export class VaultStorageService {
     return await this.app.vault.create(path, svgContent);
   }
 
+  private async resolveOriginalImageForSave(
+    doc: CloverInkDocument,
+    targetFile: TFile,
+    explicit?: EmbeddedOriginalImage | null
+  ): Promise<EmbeddedOriginalImage | null> {
+    if (explicit && explicit.bytes.byteLength > 0) {
+      return explicit.bytes.byteLength <= MAX_EMBEDDED_ORIGINAL_BYTES ? explicit : null;
+    }
+
+    if (doc.sourceImagePath) {
+      const srcFile = this.app.vault.getFileByPath(doc.sourceImagePath);
+      if (srcFile && srcFile.path !== targetFile.path) {
+        const bytes = await this.app.vault.readBinary(srcFile);
+        if (bytes.byteLength <= MAX_EMBEDDED_ORIGINAL_BYTES) {
+          return { bytes, mimeType: getMimeFromExtension(srcFile.extension) };
+        }
+      }
+    }
+
+    const isAlreadyCopy = Boolean(doc.sourceImagePath && doc.sourceImagePath !== targetFile.path);
+    if (!isAlreadyCopy) {
+      const bytes = await this.app.vault.readBinary(targetFile);
+      if (bytes.byteLength <= MAX_EMBEDDED_ORIGINAL_BYTES) {
+        return { bytes, mimeType: getMimeFromExtension(targetFile.extension) };
+      }
+    }
+
+    return null;
+  }
+
   async saveAnnotatedImage(
     doc: CloverInkDocument,
     baseImage: HTMLImageElement | null,
     _mode: SaveMode,
     targetFile: TFile,
-    sourceNotePath?: string
+    sourceNotePath?: string,
+    originalImage?: EmbeddedOriginalImage | null
   ): Promise<SaveImageResult> {
     const settings = this.getSettings();
     const updatedDoc: CloverInkDocument = {
@@ -315,6 +363,11 @@ export class VaultStorageService {
       kind: 'image-annotation',
       updatedAt: Date.now(),
     };
+    const origToEmbed = await this.resolveOriginalImageForSave(
+      updatedDoc,
+      targetFile,
+      originalImage
+    );
 
     const suffix = settings.annotatedCopySuffix || '-annotated';
     const isAlreadyCopy =
@@ -323,7 +376,7 @@ export class VaultStorageService {
 
     if (isAlreadyCopy && targetFile.extension.toLowerCase() === 'png') {
       const rawPng = await exportDocumentToRasterBuffer(updatedDoc, baseImage, 'image/png');
-      const withMeta = embedCloverDataInPng(rawPng, updatedDoc);
+      const withMeta = embedCloverDataInPng(rawPng, updatedDoc, origToEmbed);
       await this.app.vault.modifyBinary(targetFile, withMeta);
       return { file: targetFile, replacedOriginal: false, updatedDoc };
     }
@@ -340,7 +393,7 @@ export class VaultStorageService {
       sourceNotePath || targetFile.path
     );
     const rawPng = await exportDocumentToRasterBuffer(updatedDoc, baseImage, 'image/png');
-    const withMeta = embedCloverDataInPng(rawPng, updatedDoc);
+    const withMeta = embedCloverDataInPng(rawPng, updatedDoc, origToEmbed);
     const created = await this.app.vault.createBinary(newPath, withMeta);
     return { file: created, replacedOriginal: false, updatedDoc };
   }
@@ -508,5 +561,119 @@ export class VaultStorageService {
       return true;
     }
     return false;
+  }
+
+  async inspectVaultCleanup(): Promise<{
+    unusedOriginals: TFile[];
+    unusedOriginalBytes: number;
+    legacyBackupPaths: string[];
+    legacyBackupBytes: number;
+  }> {
+    const referencedPaths = new Set<string>();
+    const resolvedLinks = this.app.metadataCache.resolvedLinks;
+    for (const sourceKey of Object.keys(resolvedLinks)) {
+      const targets = resolvedLinks[sourceKey];
+      if (!targets) continue;
+      for (const destPath of Object.keys(targets)) {
+        referencedPaths.add(destPath);
+      }
+    }
+
+    const allFiles = this.app.vault.getFiles();
+    for (const vf of allFiles) {
+      if (vf.extension.toLowerCase() !== 'canvas') continue;
+      try {
+        const txt = await this.app.vault.cachedRead(vf);
+        const parsed = JSON.parse(txt) as { nodes?: Array<{ file?: string }> };
+        if (Array.isArray(parsed?.nodes)) {
+          for (const node of parsed.nodes) {
+            if (typeof node.file === 'string' && node.file) {
+              referencedPaths.add(normalizePath(node.file));
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed canvas JSON
+      }
+    }
+
+    const unusedMap = new Map<string, TFile>();
+    for (const vf of allFiles) {
+      if (vf.extension.toLowerCase() !== 'png') continue;
+      try {
+        const buf = await this.app.vault.readBinary(vf);
+        const doc = extractCloverDataFromPng(buf);
+        const orig = extractCloverOriginalFromPng(buf);
+        if (!doc || !orig || !doc.sourceImagePath) continue;
+        const srcFile = this.app.vault.getFileByPath(doc.sourceImagePath);
+        if (!srcFile || srcFile.path === vf.path) continue;
+        if (!referencedPaths.has(srcFile.path)) {
+          unusedMap.set(srcFile.path, srcFile);
+        }
+      } catch {
+        // Skip unreadable PNGs
+      }
+    }
+
+    const unusedOriginals = Array.from(unusedMap.values());
+    let unusedOriginalBytes = 0;
+    for (const f of unusedOriginals) {
+      unusedOriginalBytes += f.stat.size;
+    }
+
+    const legacyBackupPaths: string[] = [];
+    let legacyBackupBytes = 0;
+    const legacyDir = normalizePath('.cloverink/originals');
+    if (await this.app.vault.adapter.exists(legacyDir)) {
+      const listed = await this.app.vault.adapter.list(legacyDir);
+      for (const p of listed.files) {
+        const norm = normalizePath(p);
+        legacyBackupPaths.push(norm);
+        const st = await this.app.vault.adapter.stat(norm);
+        if (st) legacyBackupBytes += st.size;
+      }
+    }
+
+    return {
+      unusedOriginals,
+      unusedOriginalBytes,
+      legacyBackupPaths,
+      legacyBackupBytes,
+    };
+  }
+
+  async runVaultCleanup(): Promise<{
+    trashedOriginals: number;
+    removedBackups: number;
+    freedBytes: number;
+  }> {
+    const info = await this.inspectVaultCleanup();
+    let trashedOriginals = 0;
+    let removedBackups = 0;
+    let freedBytes = 0;
+
+    for (const file of info.unusedOriginals) {
+      try {
+        const size = file.stat.size;
+        await this.app.fileManager.trashFile(file);
+        trashedOriginals++;
+        freedBytes += size;
+      } catch {
+        // Ignore individual file errors
+      }
+    }
+
+    for (const p of info.legacyBackupPaths) {
+      try {
+        const st = await this.app.vault.adapter.stat(p);
+        await this.app.vault.adapter.remove(p);
+        removedBackups++;
+        if (st) freedBytes += st.size;
+      } catch {
+        // Ignore individual backup removal errors
+      }
+    }
+
+    return { trashedOriginals, removedBackups, freedBytes };
   }
 }

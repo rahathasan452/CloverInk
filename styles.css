@@ -830,7 +830,7 @@
   display: inline-flex;
   gap: 6px;
   opacity: 0;
-  pointer-events: auto;
+  pointer-events: none;
   transition: opacity 150ms ease;
 }
 
@@ -839,9 +839,10 @@
 }
 
 .cloverink-embed-host:hover .cloverink-img-actions,
-.is-mobile .cloverink-img-actions,
+.cloverink-embed-host.is-mobile-revealed .cloverink-img-actions,
 .cloverink-img-actions:focus-within {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .cloverink-img-btn {
@@ -855,7 +856,7 @@
   background: rgba(15, 23, 42, 0.8);
   color: #f8fafc;
   border: 1px solid rgba(255, 255, 255, 0.18);
-  pointer-events: auto;
+  pointer-events: inherit;
   cursor: pointer;
 }
 
@@ -875,7 +876,7 @@
 }
 
 body.theme-dark img.cloverink-adaptive-svg {
-  filter: invert(0.92) hue-rotate(180deg);
+  filter: invert(0.94) hue-rotate(180deg) saturate(1.35) brightness(1.06);
 }
 
 /* OCR Modal */

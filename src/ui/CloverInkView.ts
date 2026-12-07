@@ -21,6 +21,7 @@ export class CloverInkView extends ItemView {
   private mountSeq = 0;
   private hasMountedFromState = false;
   private dirty = false;
+  private discardOnClose = false;
 
   constructor(leaf: WorkspaceLeaf, plugin: CloverInkPlugin) {
     super(leaf);
@@ -85,6 +86,7 @@ export class CloverInkView extends ItemView {
           }
         },
         onDiscard: () => {
+          this.discardOnClose = true;
           this.leaf.detach();
         },
       }).open();
@@ -98,6 +100,7 @@ export class CloverInkView extends ItemView {
     this.editor?.destroy();
     this.editor = null;
     this.dirty = false;
+    this.discardOnClose = false;
 
     let file: TFile | null = null;
     if (this.filePath) {
@@ -124,6 +127,7 @@ export class CloverInkView extends ItemView {
         containerEl: this.contentEl,
         doc: loaded.doc,
         baseImage: loaded.baseImage,
+        originalImage: loaded.originalImage,
         targetFile: file,
         sourceNotePath: this.sourceNotePath,
         settings: this.plugin.settings,
@@ -199,7 +203,13 @@ export class CloverInkView extends ItemView {
 
   async onClose(): Promise<void> {
     this.mountSeq++;
-    this.editor?.destroy();
+    const editor = this.editor;
     this.editor = null;
+    if (editor) {
+      if (!this.discardOnClose && editor.isDirty()) {
+        await editor.saveNow();
+      }
+      editor.destroy();
+    }
   }
 }

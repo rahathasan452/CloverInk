@@ -99,3 +99,24 @@ export function bindOverlayActionButton(
     trigger();
   });
 }
+
+/**
+ * Hides overlay action buttons on tiny icons/badges and waits when an image
+ * has not laid out or decoded yet.
+ */
+export function shouldShowOverlayForImageSize(
+  renderedW: number,
+  renderedH: number,
+  naturalW: number,
+  naturalH: number,
+  minWidth = 120,
+  minHeight = 64
+): boolean {
+  if (renderedW > 0 && renderedH > 0) {
+    return renderedW >= minWidth && renderedH >= minHeight;
+  }
+  if (naturalW > 0 && naturalH > 0) {
+    return naturalW >= minWidth && naturalH >= minHeight;
+  }
+  return false;
+}

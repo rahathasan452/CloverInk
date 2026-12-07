@@ -511,7 +511,7 @@ export function arrayBufferToBase64(buffer: ArrayBuffer): string {
 export async function prepareEmbeddedImagePayload(
   buffer: ArrayBuffer,
   mimeType: string,
-  maxDimension = 2048
+  maxDimension = 4096
 ): Promise<{ dataUrl: string; width: number; height: number } | null> {
   if (typeof window === 'undefined' || typeof createEl !== 'function') return null;
 
@@ -534,7 +534,7 @@ export async function prepareEmbeddedImagePayload(
     if (natW <= 0 || natH <= 0) return null;
 
     const maxSide = Math.max(natW, natH);
-    const ratio = maxSide > maxDimension ? maxDimension / maxSide : 1;
+    const ratio = maxDimension > 0 && maxSide > maxDimension ? maxDimension / maxSide : 1;
     const outW = Math.max(1, Math.round(natW * ratio));
     const outH = Math.max(1, Math.round(natH * ratio));
 
@@ -547,14 +547,14 @@ export async function prepareEmbeddedImagePayload(
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, outW, outH);
 
-    // Prefer compact WebP (0.88) for sharp text/diagrams at ~60-75% smaller size than PNG
-    const webpUrl = canvas.toDataURL('image/webp', 0.88);
+    // Prefer compact WebP (0.92) for sharp text/diagrams at ~55-70% smaller size than PNG
+    const webpUrl = canvas.toDataURL('image/webp', 0.92);
     let chosenUrl = webpUrl.startsWith('data:image/webp')
       ? webpUrl
       : canvas.toDataURL('image/png');
 
     // If not downscaled and original passthrough payload is already smaller, keep original bytes
-    if (maxSide <= maxDimension && PASSTHROUGH_IMAGE_MIMES.has(normalizedMime)) {
+    if ((maxDimension <= 0 || maxSide <= maxDimension) && PASSTHROUGH_IMAGE_MIMES.has(normalizedMime)) {
       const origUrl = `data:${normalizedMime};base64,${arrayBufferToBase64(buffer)}`;
       if (origUrl.length <= chosenUrl.length) {
         chosenUrl = origUrl;
