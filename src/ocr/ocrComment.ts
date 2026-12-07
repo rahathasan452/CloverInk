@@ -2,6 +2,29 @@ export function sanitizeOcrText(text: string): string {
   return text.replace(/%%/g, '% %').trim();
 }
 
+export function extractOpenAiMessageText(content: unknown): string {
+  if (typeof content === 'string') {
+    return content.trim();
+  }
+  if (Array.isArray(content)) {
+    const parts: string[] = [];
+    for (const item of content) {
+      if (typeof item === 'string') {
+        if (item.trim()) parts.push(item.trim());
+      } else if (item && typeof item === 'object') {
+        const rec = item as { text?: unknown; content?: unknown };
+        if (typeof rec.text === 'string' && rec.text.trim()) {
+          parts.push(rec.text.trim());
+        } else if (typeof rec.content === 'string' && rec.content.trim()) {
+          parts.push(rec.content.trim());
+        }
+      }
+    }
+    return parts.join('\n').trim();
+  }
+  return '';
+}
+
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

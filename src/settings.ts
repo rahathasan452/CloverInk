@@ -7,10 +7,13 @@ import {
   getOfflineOcrCacheInfo,
 } from './ocr/offlineOcr';
 import {
+  DEFAULT_PEN_PRESETS,
   DEFAULT_TOOLBAR_ITEMS,
   OcrProvider,
   OpenMode,
   PaperTemplate,
+  PenPreset,
+  PenType,
   PointerStyle,
   SaveLocationMode,
   TOOLBAR_ITEM_LABELS,
@@ -46,6 +49,67 @@ export class CloverInkSettingTab extends PluginSettingTab {
     items.splice(nextIdx, 0, moved);
     this.plugin.settings.toolbarItems = items;
     void this.plugin.saveSettings();
+  }
+
+  private renderPenPresetControls(setting: Setting, preset: PenPreset, idx: number): void {
+    setting.controlEl.addClass('cloverink-preset-setting-row');
+    const getEditablePresets = (): PenPreset[] =>
+      this.plugin.settings.penPresets.length > 0
+        ? this.plugin.settings.penPresets.map((p) => ({ ...p }))
+        : DEFAULT_PEN_PRESETS.map((p) => ({ ...p }));
+
+    const updatePreset = (patch: Partial<PenPreset>) => {
+      const next = getEditablePresets();
+      if (!next[idx]) return;
+      next[idx] = { ...next[idx], ...patch };
+      this.plugin.settings.penPresets = next;
+      setting.setDesc(`${next[idx].label} · ${next[idx].penType} · ${next[idx].size}px`);
+      void this.plugin.saveSettings();
+    };
+
+    setting
+      .addText((text) =>
+        text
+          .setPlaceholder('Preset name')
+          .setValue(preset.label)
+          .onChange((val) => {
+            updatePreset({ label: val.trim() || `Slot ${idx + 1}` });
+          })
+      )
+      .addDropdown((dd) =>
+        dd
+          .addOption('ink', 'Ink')
+          .addOption('ballpoint', 'Ballpoint')
+          .addOption('fountain', 'Fountain')
+          .addOption('pencil', 'Pencil')
+          .addOption('highlighter', 'Highlighter')
+          .setValue(preset.penType)
+          .onChange((val) => {
+            const penType = val as PenType;
+            updatePreset({
+              penType,
+              tool: penType === 'highlighter' ? 'highlighter' : 'pen',
+            });
+          })
+      )
+      .addColorPicker((picker) =>
+        picker.setValue(preset.color).onChange((val) => {
+          updatePreset({ color: val });
+        })
+      )
+      .addText((sizeInput) => {
+        sizeInput.inputEl.type = 'number';
+        sizeInput.inputEl.min = '1';
+        sizeInput.inputEl.max = '24';
+        sizeInput.inputEl.setAttribute('aria-label', `Slot ${idx + 1} stroke size`);
+        sizeInput.inputEl.addClass('cloverink-preset-size-input');
+        sizeInput.setValue(String(preset.size)).onChange((val) => {
+          const parsed = Number(val);
+          if (!Number.isFinite(parsed)) return;
+          const clamped = Math.max(1, Math.min(24, Math.round(parsed)));
+          updatePreset({ size: clamped });
+        });
+      });
   }
 
   private renderOfflineCacheRow(setting: Setting): void {
@@ -195,6 +259,9 @@ export class CloverInkSettingTab extends PluginSettingTab {
     } else if (key === 'pointerStyle') {
       this.plugin.settings.pointerStyle = value as PointerStyle;
       needsRefresh = true;
+    } else if (key === 'toolbarPosition') {
+      this.plugin.settings.toolbarPosition = value as 'top' | 'bottom';
+      this.plugin.settings.toolbarFloatingPos = null;
     } else {
       settingsObj[key] = value;
     }
@@ -341,6 +408,33 @@ export class CloverInkSettingTab extends PluginSettingTab {
                   }
                 })
               );
+          },
+        })),
+      },
+      {
+        type: 'list',
+        heading: 'Pinned pen slots',
+        extraButtons: [
+          (btn) =>
+            btn
+              .setIcon('rotate-ccw')
+              .setTooltip('Reset pinned pen presets')
+              .onClick(() => {
+                this.plugin.settings.penPresets = DEFAULT_PEN_PRESETS.map((p) => ({ ...p }));
+                void this.plugin.saveSettings().then(() => {
+                  this.refreshDeclarativeTab();
+                  new Notice('Reset pinned pen presets to defaults.');
+                });
+              }),
+        ],
+        items: (this.plugin.settings.penPresets.length > 0
+          ? this.plugin.settings.penPresets
+          : DEFAULT_PEN_PRESETS
+        ).map((preset, idx) => ({
+          name: `Slot ${idx + 1}`,
+          desc: `${preset.label} · ${preset.penType} · ${preset.size}px`,
+          render: (setting) => {
+            this.renderPenPresetControls(setting, preset, idx);
           },
         })),
       },
@@ -666,6 +760,7 @@ export class CloverInkSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.toolbarPosition)
           .onChange((value) => {
             this.plugin.settings.toolbarPosition = value as 'top' | 'bottom';
+            this.plugin.settings.toolbarFloatingPos = null;
             void this.plugin.saveSettings();
           })
       );
@@ -765,6 +860,33 @@ export class CloverInkSettingTab extends PluginSettingTab {
             }
           })
         );
+    });
+
+    new Setting(containerEl)
+      .setName('Pinned pen slots')
+      .setHeading()
+      .addExtraButton((btn) =>
+        btn
+          .setIcon('rotate-ccw')
+          .setTooltip('Reset pinned pen presets')
+          .onClick(() => {
+            this.plugin.settings.penPresets = DEFAULT_PEN_PRESETS.map((p) => ({ ...p }));
+            void this.plugin.saveSettings().then(() => {
+              this.renderFallbackSettings();
+              new Notice('Reset pinned pen presets to defaults.');
+            });
+          })
+      );
+
+    const presets =
+      this.plugin.settings.penPresets.length > 0
+        ? this.plugin.settings.penPresets
+        : DEFAULT_PEN_PRESETS;
+    presets.forEach((preset, idx) => {
+      const s = new Setting(containerEl)
+        .setName(`Slot ${idx + 1}`)
+        .setDesc(`${preset.label} · ${preset.penType} · ${preset.size}px`);
+      this.renderPenPresetControls(s, preset, idx);
     });
 
     new Setting(containerEl).setName('Stylus and canvas').setHeading();

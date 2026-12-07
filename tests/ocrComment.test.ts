@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  extractOpenAiMessageText,
   insertPlainTextUnderEmbed,
   sanitizeOcrText,
   upsertOcrMarkdownComment,
@@ -94,5 +95,20 @@ describe('ocrComment', () => {
   it('appends plain OCR text at the end if the embed line is absent', () => {
     const out = insertPlainTextUnderEmbed('# Standalone Note', 'missing.png', 'missing.png', 'Extracted words');
     expect(out).toBe('# Standalone Note\n\nExtracted words\n');
+  });
+
+  it('extracts OpenAI OCR message text from plain strings and content-part arrays', () => {
+    expect(extractOpenAiMessageText('  Hello World \n')).toBe('Hello World');
+    expect(
+      extractOpenAiMessageText([
+        { type: 'text', text: 'Line 1' },
+        { type: 'text', text: '  Line 2  ' },
+        'Line 3',
+        { type: 'image_url', url: 'ignored' },
+        { content: 'Fallback part' },
+      ])
+    ).toBe('Line 1\nLine 2\nLine 3\nFallback part');
+    expect(extractOpenAiMessageText(null)).toBe('');
+    expect(extractOpenAiMessageText(123)).toBe('');
   });
 });

@@ -31,6 +31,7 @@ export class ImageOverlayManager {
   private readonly instanceId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   private activeMobileReveal: HTMLElement | null = null;
   private mobileTapBound = new WeakSet<HTMLElement>();
+  private pendingLoadImgs = new WeakSet<HTMLImageElement>();
 
   constructor(app: App, plugin: CloverInkPlugin) {
     this.app = app;
@@ -192,10 +193,12 @@ export class ImageOverlayManager {
       return;
     }
 
-    if (imgEl && !imgEl.complete) {
+    if (imgEl && !imgEl.complete && !this.pendingLoadImgs.has(imgEl)) {
+      this.pendingLoadImgs.add(imgEl);
       imgEl.addEventListener(
         'load',
         () => {
+          this.pendingLoadImgs.delete(imgEl);
           if (embedEl.isConnected) {
             void this.enhanceEmbedElement(embedEl, sourcePath);
           }

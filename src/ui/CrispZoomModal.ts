@@ -3,6 +3,7 @@ import { ensureCloverFontsLoaded } from '../engine/fonts';
 import { getElementBounds } from '../engine/geometry';
 import {
   ensureDocumentImagesLoaded,
+  exportDocumentToRasterBuffer,
   getDocumentCanvasSize,
   renderDocumentToCanvas,
 } from '../engine/renderer';
@@ -27,6 +28,7 @@ export class CrispZoomModal extends Modal {
   private canvas!: HTMLCanvasElement;
   private ctx!: CanvasRenderingContext2D;
   private zoomLabelBtn!: HTMLButtonElement;
+  private headerBadgeEl: HTMLElement | null = null;
   private statusEl: HTMLElement | null = null;
   private fitFallbackTimer: number | null = null;
 
@@ -78,6 +80,10 @@ export class CrispZoomModal extends Modal {
     this.ctx = ctx;
 
     this.buildControls(root);
+    this.headerBadgeEl = root.createDiv({
+      cls: 'cloverink-zoom-title',
+      text: this.file.basename,
+    });
     this.attachEvents();
 
     try {
@@ -94,6 +100,12 @@ export class CrispZoomModal extends Modal {
       this.cloverDoc = loaded.doc;
       this.baseImage = loaded.baseImage;
       this.disposeLoaded = loaded.dispose;
+      if (this.headerBadgeEl) {
+        const size = getDocumentCanvasSize(loaded.doc);
+        const w = Math.round(loaded.doc.crop ? loaded.doc.crop.width : size.width);
+        const h = Math.round(loaded.doc.crop ? loaded.doc.crop.height : size.height);
+        this.headerBadgeEl.setText(`${this.file.basename} · ${w}×${h}`);
+      }
       this.statusEl?.remove();
       this.statusEl = null;
 
@@ -158,6 +170,28 @@ export class CrispZoomModal extends Modal {
       this.zoomByCenter(1.25);
     });
 
+    const oneToOneBtn = bar.createEl('button', {
+      text: '1:1',
+      cls: 'cloverink-hud-btn',
+      attr: { type: 'button', 'aria-label': 'Actual size 100% (1)' },
+    });
+    setTooltip(oneToOneBtn, 'Actual size 100% (1)', { delay: 400, placement: 'top' });
+    oneToOneBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.zoomToActualSize();
+    });
+
+    const copyBtn = bar.createEl('button', {
+      cls: 'cloverink-hud-btn cloverink-zoom-icon-btn',
+      attr: { type: 'button', 'aria-label': 'Copy image' },
+    });
+    setIcon(copyBtn, 'copy');
+    setTooltip(copyBtn, 'Copy image', { delay: 400, placement: 'top' });
+    copyBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void this.copyImageToClipboard();
+    });
+
     const editBtn = bar.createEl('button', {
       cls: 'cloverink-hud-btn cloverink-zoom-icon-btn',
       attr: { type: 'button', 'aria-label': 'Edit in CloverInk' },
@@ -209,7 +243,36 @@ export class CrispZoomModal extends Modal {
       },
       { passive: false }
     );
-    window.addEventListener('keydown', this.onKeyDown);
+    this.scope.register([], '=', (e) => {
+      e.preventDefault();
+      this.zoomByCenter(1.25);
+      return false;
+    });
+    this.scope.register(['Shift'], '=', (e) => {
+      e.preventDefault();
+      this.zoomByCenter(1.25);
+      return false;
+    });
+    this.scope.register([], '+', (e) => {
+      e.preventDefault();
+      this.zoomByCenter(1.25);
+      return false;
+    });
+    this.scope.register([], '-', (e) => {
+      e.preventDefault();
+      this.zoomByCenter(0.8);
+      return false;
+    });
+    this.scope.register([], '0', (e) => {
+      e.preventDefault();
+      this.fitToView();
+      return false;
+    });
+    this.scope.register([], '1', (e) => {
+      e.preventDefault();
+      this.zoomToActualSize();
+      return false;
+    });
   }
 
   private syncCanvasSize(): void {
@@ -277,6 +340,45 @@ export class CrispZoomModal extends Modal {
   private updateZoomLabel(): void {
     if (this.zoomLabelBtn) {
       this.zoomLabelBtn.setText(`${Math.round(this.scale * 100)}%`);
+    }
+  }
+
+  private zoomToActualSize(): void {
+    if (!this.cloverDoc) return;
+    this.syncCanvasSize();
+    const rect = this.wrapEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const size = getDocumentCanvasSize(this.cloverDoc);
+    this.scale = 1;
+    this.offsetX = (rect.width - size.width) / 2;
+    this.offsetY = (rect.height - size.height) / 2;
+    this.updateZoomLabel();
+    this.requestRender();
+  }
+
+  private async copyImageToClipboard(): Promise<void> {
+    if (!this.cloverDoc) return;
+    if (
+      typeof ClipboardItem === 'undefined' ||
+      typeof navigator === 'undefined' ||
+      !navigator.clipboard?.write
+    ) {
+      new Notice('Clipboard image copy is unavailable in this environment.');
+      return;
+    }
+    try {
+      const buffer = await exportDocumentToRasterBuffer(
+        this.cloverDoc,
+        this.baseImage,
+        'image/png'
+      );
+      const blob = new Blob([buffer], { type: 'image/png' });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      new Notice('Image copied to clipboard.');
+    } catch (err) {
+      new Notice(
+        `Could not copy image: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
   }
 
@@ -376,22 +478,6 @@ export class CrispZoomModal extends Modal {
     this.lastPan = null;
   };
 
-  private onKeyDown = (e: KeyboardEvent): void => {
-    if (e.key === '+' || e.key === '=') {
-      e.preventDefault();
-      this.zoomByCenter(1.25);
-    } else if (e.key === '-') {
-      e.preventDefault();
-      this.zoomByCenter(0.8);
-    } else if (e.key === '0') {
-      e.preventDefault();
-      this.fitToView();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      this.close();
-    }
-  };
-
   private requestRender(): void {
     if (this.rafPending || this.destroyed) return;
     this.rafPending = true;
@@ -422,11 +508,13 @@ export class CrispZoomModal extends Modal {
 
     const hasImages = this.cloverDoc.elements.some((el) => el.type === 'image');
     const isDarkTheme = document.body.classList.contains('theme-dark');
+    const adaptDark = isDarkTheme && (!this.cloverDoc.adaptToTheme || !hasImages);
 
     renderDocumentToCanvas(ctx, this.cloverDoc, this.baseImage, {
-      darkModePreview: isDarkTheme && this.cloverDoc.adaptToTheme && !hasImages,
+      darkModePreview: adaptDark,
       showPaperGrid:
         this.cloverDoc.kind === 'note' || Boolean(this.cloverDoc.exportTemplate),
+      showTransparencyGrid: this.cloverDoc.kind === 'image-annotation',
       transparentBackground: this.cloverDoc.kind === 'image-annotation',
       viewportScale: this.scale,
       onAssetReady: () => this.requestRender(),
@@ -440,10 +528,10 @@ export class CrispZoomModal extends Modal {
       window.clearTimeout(this.fitFallbackTimer);
       this.fitFallbackTimer = null;
     }
+    this.headerBadgeEl = null;
     this.statusEl = null;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
-    window.removeEventListener('keydown', this.onKeyDown);
     this.disposeLoaded?.();
     this.disposeLoaded = null;
     this.cloverDoc = null;

@@ -17,6 +17,7 @@ export class OcrResultModal extends Modal {
   private statusEl!: HTMLElement;
   private runBtn!: HTMLButtonElement;
   private running = false;
+  private closed = false;
 
   constructor(opts: OcrResultModalOptions) {
     super(opts.app);
@@ -24,6 +25,7 @@ export class OcrResultModal extends Modal {
   }
 
   onOpen(): void {
+    this.closed = false;
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass('cloverink-ocr-modal');
@@ -108,29 +110,36 @@ export class OcrResultModal extends Modal {
   }
 
   private async executeOcr(): Promise<void> {
-    if (this.running) return;
+    if (this.running || this.closed) return;
     this.running = true;
     this.runBtn.disabled = true;
     this.statusEl.setText('Recognizing handwriting...');
     try {
       const text = await this.opts.onRunOcr((msg) => {
-        this.statusEl.setText(msg);
+        if (!this.closed) {
+          this.statusEl.setText(msg);
+        }
       });
+      if (this.closed) return;
       this.textarea.value = text;
       this.statusEl.setText(
         text ? 'Recognition complete. Review and save to search index.' : 'No text detected.'
       );
     } catch (err) {
+      if (this.closed) return;
       const msg = err instanceof Error ? err.message : String(err);
       this.statusEl.setText(`OCR failed: ${msg}`);
       new Notice(`OCR failed: ${msg}`);
     } finally {
       this.running = false;
-      this.runBtn.disabled = !this.opts.canRunOcr;
+      if (!this.closed) {
+        this.runBtn.disabled = !this.opts.canRunOcr;
+      }
     }
   }
 
   onClose(): void {
+    this.closed = true;
     this.contentEl.empty();
     this.opts.onCloseCallback?.();
   }

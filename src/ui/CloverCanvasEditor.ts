@@ -3,6 +3,7 @@ import { TEXT_FONT_OPTIONS, ensureCloverFontsLoaded } from '../engine/fonts';
 import {
   cloneElement,
   eraseStrokePartially,
+  flipDocument,
   getElementBounds,
   getElementBoundsCached,
   getSelectionBounds,
@@ -10,6 +11,7 @@ import {
   getTextBoxGeometry,
   hitTestElement,
   recolorElement,
+  reorderElements,
   resolveCanvasFontFamily,
   rotateDocument90,
   rotateElement,
@@ -30,6 +32,7 @@ import {
   computeViewportOnWrapResize,
 } from '../engine/inlineLayout';
 import {
+  adaptColorForDarkPreview,
   exportDocumentForOcrBase64,
   exportDocumentToRasterBuffer,
   getDocumentCanvasSize,
@@ -77,6 +80,7 @@ import {
   generateId,
   normalizeToolbarItems,
 } from '../types';
+import { ConfirmActionModal } from './ConfirmActionModal';
 import { OcrResultModal } from './OcrResultModal';
 
 export interface CloverCanvasEditorOptions {
@@ -183,6 +187,7 @@ export class CloverCanvasEditor {
   private inlineTextBarEl: HTMLElement | null = null;
   private editingTextId: string | null = null;
   private commitActiveTextEdit: (() => void) | null = null;
+  private syncActiveTextEditPos: (() => void) | null = null;
   private undoBtn!: HTMLButtonElement;
   private redoBtn!: HTMLButtonElement;
   private saveBtn!: HTMLButtonElement;
@@ -296,12 +301,13 @@ export class CloverCanvasEditor {
     this.requestRender();
     window.requestAnimationFrame(() => {
       if (this.destroyed) return;
-      if (this.inlineMode && this.doc.kind === 'note') {
+      if (this.inlineMode) {
         const hostWidth = this.rootEl.getBoundingClientRect().width;
         const tbHeight = this.toolbarEl?.getBoundingClientRect().height || 48;
+        const size = getDocumentCanvasSize(this.doc);
         const initH = computeInitialInlineHeight(
-          this.doc.width,
-          this.doc.height,
+          size.width,
+          size.height,
           hostWidth,
           tbHeight + 16,
           window.innerHeight || 800
@@ -335,6 +341,9 @@ export class CloverCanvasEditor {
   }
 
   public async saveNow(): Promise<void> {
+    if (this.commitActiveTextEdit) {
+      this.commitActiveTextEdit();
+    }
     if (this.doc.kind === 'note') {
       await this.performNoteSave(false);
     } else if (this.dirty) {
@@ -864,7 +873,10 @@ export class CloverCanvasEditor {
     this.updateSaveIndicator();
     this.syncCanvasCursor();
     if (!this.inlineMode) {
-      window.requestAnimationFrame(() => this.clampFloatingToolbar());
+      window.requestAnimationFrame(() => {
+        this.applyFloatingToolbarPosition();
+        this.clampFloatingToolbar();
+      });
     }
     this.requestRender();
   }
@@ -1252,7 +1264,7 @@ export class CloverCanvasEditor {
         case 'clear': {
           this.createToolBtn(ensureMainGroup(), 'trash-2', 'Clear canvas', () => {
             this.closePopover();
-            this.clearCanvas();
+            void this.clearCanvas();
           });
           break;
         }
@@ -1547,6 +1559,24 @@ export class CloverCanvasEditor {
       colorInput.addEventListener('change', () => {
         this.recolorSelected(colorInput.value);
       });
+    }
+
+    if (this.doc.elements.length > 1) {
+      const frontBtn = bar.createEl('button', {
+        text: 'Front',
+        cls: 'cloverink-mini-btn',
+        attr: { type: 'button', 'aria-label': 'Bring selection to front' },
+      });
+      setTooltip(frontBtn, 'Bring to front', { delay: 400, placement: 'top' });
+      frontBtn.addEventListener('click', () => this.reorderSelection('front'));
+
+      const backBtn = bar.createEl('button', {
+        text: 'Back',
+        cls: 'cloverink-mini-btn',
+        attr: { type: 'button', 'aria-label': 'Send selection to back' },
+      });
+      setTooltip(backBtn, 'Send to back', { delay: 400, placement: 'top' });
+      backBtn.addEventListener('click', () => this.reorderSelection('back'));
     }
 
     const dupBtn = bar.createEl('button', { text: 'Duplicate', cls: 'cloverink-mini-btn' });
@@ -1902,22 +1932,28 @@ export class CloverCanvasEditor {
     cwBtn.addEventListener('click', () => this.rotateCanvas90(90));
 
     if (isImage) {
+      const rot = this.doc.imageRotation || 0;
+      const visualFlipX = rot === 90 || rot === 270 ? Boolean(this.doc.flipY) : Boolean(this.doc.flipX);
+      const visualFlipY = rot === 90 || rot === 270 ? Boolean(this.doc.flipX) : Boolean(this.doc.flipY);
+
       const flipXBtn = tRow.createEl('button', {
         text: 'Flip H',
-        cls: `cloverink-chip ${this.doc.flipX ? 'is-active' : ''}`,
+        cls: `cloverink-chip ${visualFlipX ? 'is-active' : ''}`,
       });
       flipXBtn.addEventListener('click', () => {
-        this.commitDocumentChange({ ...this.doc, flipX: !this.doc.flipX });
-        flipXBtn.toggleClass('is-active', Boolean(this.doc.flipX));
+        this.commitDocumentChange(flipDocument(this.doc, 'x'));
+        el.empty();
+        this.renderMarginsAndTransformPopover(el);
       });
 
       const flipYBtn = tRow.createEl('button', {
         text: 'Flip V',
-        cls: `cloverink-chip ${this.doc.flipY ? 'is-active' : ''}`,
+        cls: `cloverink-chip ${visualFlipY ? 'is-active' : ''}`,
       });
       flipYBtn.addEventListener('click', () => {
-        this.commitDocumentChange({ ...this.doc, flipY: !this.doc.flipY });
-        flipYBtn.toggleClass('is-active', Boolean(this.doc.flipY));
+        this.commitDocumentChange(flipDocument(this.doc, 'y'));
+        el.empty();
+        this.renderMarginsAndTransformPopover(el);
       });
     }
 
@@ -2471,7 +2507,7 @@ export class CloverCanvasEditor {
               'Clear canvas',
               () => {
                 this.closePopover();
-                this.clearCanvas();
+                void this.clearCanvas();
               },
               false,
               true
@@ -2502,17 +2538,35 @@ export class CloverCanvasEditor {
     }
   }
 
-  private clearCanvas(): void {
-    if (this.doc.elements.length === 0) {
+  private async clearCanvas(): Promise<void> {
+    const hasMargins =
+      this.doc.margins.top > 0 ||
+      this.doc.margins.right > 0 ||
+      this.doc.margins.bottom > 0 ||
+      this.doc.margins.left > 0;
+    if (this.doc.elements.length === 0 && !hasMargins && !this.doc.crop) {
       new Notice('Canvas is already empty.');
       return;
     }
+    const confirmed = await new ConfirmActionModal(this.app, {
+      title: 'Clear canvas',
+      message:
+        'Clear all annotations, margins, and crop from this canvas? You can still press Undo to restore.',
+      confirmLabel: 'Clear canvas',
+      danger: true,
+    }).waitForResult();
+    if (!confirmed || this.destroyed) return;
+
     this.selectedIds.clear();
+    this.cropDraft = null;
     this.updateSelectionBar();
-    this.commitDocumentChange({
+    const clearedDoc: CloverInkDocument = {
       ...this.doc,
       elements: [],
-    });
+      margins: { top: 0, right: 0, bottom: 0, left: 0 },
+    };
+    delete clearedDoc.crop;
+    this.commitDocumentChange(clearedDoc);
     new Notice('Canvas cleared (press Undo to restore).');
   }
 
@@ -2742,9 +2796,13 @@ export class CloverCanvasEditor {
     const tag = (e.target as { tagName?: string } | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
-    if (e.code === 'Space' && !this.spacePressed) {
-      this.spacePressed = true;
-      this.syncCanvasCursor();
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (!this.spacePressed) {
+        this.spacePressed = true;
+        this.syncCanvasCursor();
+      }
+      return;
     }
 
     const mod = e.ctrlKey || e.metaKey;
@@ -2766,9 +2824,40 @@ export class CloverCanvasEditor {
       void this.handleDefaultSave(false);
       return;
     }
+    if (mod && key === 'd' && this.selectedIds.size > 0) {
+      e.preventDefault();
+      this.duplicateSelected();
+      return;
+    }
+    if (mod && key === 'a') {
+      e.preventDefault();
+      if (this.doc.elements.length > 0) {
+        this.selectedIds = new Set(this.doc.elements.map((el) => el.id));
+        this.setActiveTool('lasso');
+        this.updateSelectionBar();
+        this.requestRender();
+      }
+      return;
+    }
     if ((e.key === 'Delete' || e.key === 'Backspace') && this.selectedIds.size > 0) {
       e.preventDefault();
       this.deleteSelected();
+      return;
+    }
+    if (
+      !mod &&
+      !e.altKey &&
+      this.selectedIds.size > 0 &&
+      (e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight')
+    ) {
+      e.preventDefault();
+      const step = e.shiftKey ? 10 : 1;
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+      this.nudgeSelected(dx, dy);
       return;
     }
     if (e.key === 'Escape') {
@@ -3960,6 +4049,7 @@ export class CloverCanvasEditor {
     this.inlineTextBarEl?.remove();
     this.inlineTextBarEl = null;
     this.commitActiveTextEdit = null;
+    this.syncActiveTextEditPos = null;
     if (this.editingTextId) {
       this.editingTextId = null;
       this.requestRender();
@@ -3980,12 +4070,7 @@ export class CloverCanvasEditor {
     let align: TextAlign = existing?.align || 'left';
     let boxStyle: TextBoxStyle =
       existing?.boxStyle || (existing?.bgColor ? 'pill' : 'none');
-    const isDarkTheme = document.body.classList.contains('theme-dark');
-    const defaultTextColor =
-      this.doc.kind === 'note' && this.doc.adaptToTheme && isDarkTheme && this.color === '#111827'
-        ? '#f1f5f9'
-        : this.color;
-    let textColor = existing ? existing.color : defaultTextColor;
+    let textColor = existing ? existing.color : this.color;
     const rotation = existing?.rotation || 0;
 
     if (existing) {
@@ -4047,7 +4132,14 @@ export class CloverCanvasEditor {
             : boxStyle === 'pill'
               ? 'rgba(255, 255, 255, 0.92)'
               : 'transparent';
-      const displayColor = boxStyle === 'sticky' ? '#111827' : textColor;
+      const isDarkPreview =
+        document.body.classList.contains('theme-dark') && this.doc.adaptToTheme;
+      const displayColor =
+        boxStyle === 'sticky'
+          ? '#111827'
+          : boxStyle === 'callout' || boxStyle === 'pill'
+            ? textColor
+            : adaptColorForDarkPreview(textColor, isDarkPreview);
 
       const lines = (textarea.value || 'Type here...').split('\n');
       const maxChars = Math.max(6, ...lines.map((l) => l.length));
@@ -4142,6 +4234,24 @@ export class CloverCanvasEditor {
     italicBtn.addEventListener('click', () => {
       fontStyle = fontStyle === 'italic' ? 'normal' : 'italic';
       italicBtn.toggleClass('is-active', fontStyle === 'italic');
+      syncDirectTextStyle();
+      textarea.focus();
+    });
+
+    const formatAlignLabel = (a: TextAlign): string =>
+      a === 'left' ? 'Left' : a === 'center' ? 'Center' : 'Right';
+    const alignBtn = bar.createEl('button', {
+      text: formatAlignLabel(align),
+      cls: 'cloverink-mini-btn',
+      attr: { type: 'button', 'aria-label': 'Text alignment' },
+    });
+    setTooltip(alignBtn, 'Cycle alignment (Left / Center / Right)', {
+      delay: 400,
+      placement: 'top',
+    });
+    alignBtn.addEventListener('click', () => {
+      align = align === 'left' ? 'center' : align === 'center' ? 'right' : 'left';
+      alignBtn.setText(formatAlignLabel(align));
       syncDirectTextStyle();
       textarea.focus();
     });
@@ -4337,6 +4447,7 @@ export class CloverCanvasEditor {
     this.inlineOverlayEl = textarea;
     this.inlineTextBarEl = bar;
     this.commitActiveTextEdit = commitText;
+    this.syncActiveTextEditPos = syncDirectTextStyle;
     syncListButtons();
     syncDirectTextStyle();
     window.setTimeout(() => {
@@ -4376,6 +4487,25 @@ export class CloverCanvasEditor {
     });
   }
 
+  private reorderSelection(direction: 'front' | 'back'): void {
+    if (this.selectedIds.size === 0 || this.doc.elements.length < 2) return;
+    this.commitDocumentChange({
+      ...this.doc,
+      elements: reorderElements(this.doc.elements, this.selectedIds, direction),
+    });
+    this.updateSelectionBar();
+  }
+
+  private nudgeSelected(dx: number, dy: number): void {
+    if (this.selectedIds.size === 0 || (dx === 0 && dy === 0)) return;
+    this.commitDocumentChange({
+      ...this.doc,
+      elements: this.doc.elements.map((el) =>
+        this.selectedIds.has(el.id) ? translateElement(el, dx, dy) : el
+      ),
+    });
+  }
+
   private deleteSelected(): void {
     if (this.selectedIds.size === 0) return;
     this.commitDocumentChange({
@@ -4393,7 +4523,7 @@ export class CloverCanvasEditor {
     this.selectedIds.clear();
     this.updateSelectionBar();
     this.updateUndoRedoButtons();
-    this.setDirty(true);
+    this.setDirty(!this.history.isAtSavedState());
     if (this.inlineMode && this.doc.kind === 'note' && this.settings.autoExpandCanvas) {
       const maxY = this.getContentMaxY(this.doc);
       if (maxY > 0) this.maybeAutoExpandInlineHost(maxY);
@@ -4409,7 +4539,7 @@ export class CloverCanvasEditor {
     this.selectedIds.clear();
     this.updateSelectionBar();
     this.updateUndoRedoButtons();
-    this.setDirty(true);
+    this.setDirty(!this.history.isAtSavedState());
     if (this.inlineMode && this.doc.kind === 'note' && this.settings.autoExpandCanvas) {
       const maxY = this.getContentMaxY(this.doc);
       if (maxY > 0) this.maybeAutoExpandInlineHost(maxY);
@@ -4481,6 +4611,7 @@ export class CloverCanvasEditor {
     }
 
     ctx.restore();
+    this.syncActiveTextEditPos?.();
   }
 
   private drawCustomPointer(
@@ -4648,6 +4779,7 @@ export class CloverCanvasEditor {
         if (this.dirty || this.doc.kind === 'note' || !synced) {
           await this.handleDefaultSave(false, true);
         } else {
+          this.history.markSaved();
           this.setDirty(false);
         }
         new Notice('Saved OCR search comment.');
@@ -4719,6 +4851,7 @@ export class CloverCanvasEditor {
       );
       this.targetFile = saved;
       this.doc.updatedAt = Date.now();
+      this.history.markSaved();
       this.setDirty(false);
       let embeddedInNote = true;
       if (isNew) {
@@ -4778,6 +4911,7 @@ export class CloverCanvasEditor {
       );
       this.doc = res.updatedDoc;
       this.targetFile = res.file;
+      this.history.markSaved();
       this.setDirty(false);
 
       if (!skipAutoOcr) {

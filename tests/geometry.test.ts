@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   eraseStrokePartially,
+  flipDocument,
   getElementBounds,
   getSelectionFrameGeometry,
   getTextBoxGeometry,
   hitTestElement,
   recolorElement,
+  reorderElements,
   rotateDocument90,
   rotateElement,
   scaleElement,
@@ -367,5 +369,112 @@ describe('geometry & history', () => {
     const backStroke = back.elements[1] as StrokeElement;
     expect(backStroke.points[0][0]).toBeCloseTo(50, 4);
     expect(backStroke.points[0][1]).toBeCloseTo(20, 4);
+  });
+
+  it('flips note and image-annotation documents across X and Y including rotated frames', () => {
+    const stroke: StrokeElement = {
+      id: 'st-flip',
+      type: 'stroke',
+      penType: 'ink',
+      color: '#111827',
+      size: 4,
+      opacity: 1,
+      simulatePressure: false,
+      points: [
+        [60, 30, 0.5],
+        [100, 50, 0.7],
+      ],
+    };
+    const imgDoc = {
+      version: 1 as const,
+      id: 'doc-flip-img',
+      kind: 'image-annotation' as const,
+      width: 400,
+      height: 200,
+      backgroundColor: 'transparent',
+      adaptToTheme: false,
+      margins: { top: 10, right: 30, bottom: 20, left: 50 },
+      crop: { x: 50, y: 10, width: 100, height: 80 },
+      elements: [stroke],
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    // totalW = 480, totalH = 230
+    const flippedX = flipDocument(imgDoc, 'x');
+    expect(flippedX.flipX).toBe(true);
+    expect(flippedX.flipY).toBe(false);
+    expect(flippedX.margins).toEqual({ top: 10, right: 50, bottom: 20, left: 30 });
+    expect(flippedX.crop).toEqual({ x: 330, y: 10, width: 100, height: 80 });
+    const flippedXStroke = flippedX.elements[0] as StrokeElement;
+    expect(flippedXStroke.points[0][0]).toBeCloseTo(420, 4);
+    expect(flippedXStroke.points[0][1]).toBeCloseTo(30, 4);
+
+    // When rotated 90°, screen X flip toggles local flipY
+    const rot90 = rotateDocument90(imgDoc, 90);
+    const flippedRot90X = flipDocument(rot90, 'x');
+    expect(flippedRot90X.flipY).toBe(true);
+    expect(flippedRot90X.flipX).toBe(false);
+
+    // Note doc flip V mirrors vertical coordinates and margins
+    const noteDoc = { ...imgDoc, kind: 'note' as const };
+    const flippedY = flipDocument(noteDoc, 'y');
+    expect(flippedY.margins).toEqual({ top: 20, right: 30, bottom: 10, left: 50 });
+    expect(flippedY.crop).toEqual({ x: 50, y: 140, width: 100, height: 80 });
+    expect((flippedY.elements[0] as StrokeElement).points[0][1]).toBeCloseTo(200, 4);
+  });
+
+  it('reorders elements to front or back while preserving relative order', () => {
+    const mk = (id: string): StrokeElement => ({
+      id,
+      type: 'stroke',
+      penType: 'ink',
+      color: '#111827',
+      size: 4,
+      opacity: 1,
+      simulatePressure: false,
+      points: [[0, 0, 0.5]],
+    });
+    const list = [mk('a'), mk('b'), mk('c'), mk('d')];
+
+    expect(reorderElements(list, new Set(['a', 'c']), 'front').map((e) => e.id)).toEqual([
+      'b',
+      'd',
+      'a',
+      'c',
+    ]);
+    expect(reorderElements(list, new Set(['b', 'd']), 'back').map((e) => e.id)).toEqual([
+      'b',
+      'd',
+      'a',
+      'c',
+    ]);
+  });
+
+  it('tracks saved history snapshot across push, undo, redo, branch, and reset', () => {
+    const history = new HistoryManager({ count: 0 });
+    expect(history.isAtSavedState()).toBe(true);
+
+    history.push({ count: 1 });
+    expect(history.isAtSavedState()).toBe(false);
+
+    history.markSaved();
+    expect(history.isAtSavedState()).toBe(true);
+
+    history.push({ count: 2 });
+    expect(history.isAtSavedState()).toBe(false);
+
+    expect(history.undo()?.count).toBe(1);
+    expect(history.isAtSavedState()).toBe(true);
+
+    expect(history.undo()?.count).toBe(0);
+    expect(history.isAtSavedState()).toBe(false);
+
+    // Branch away from saved state 1
+    history.push({ count: 99 });
+    expect(history.isAtSavedState()).toBe(false);
+    expect(history.redo()).toBeNull();
+
+    history.reset({ count: 5 });
+    expect(history.isAtSavedState()).toBe(true);
   });
 });

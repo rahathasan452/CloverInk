@@ -29,6 +29,7 @@ export interface RenderOverlayOptions {
   showCropOverlay?: boolean;
   darkModePreview?: boolean;
   showPaperGrid?: boolean;
+  showTransparencyGrid?: boolean;
   transparentBackground?: boolean;
   viewportScale?: number;
   onAssetReady?: () => void;
@@ -44,7 +45,7 @@ export function getDocumentCanvasSize(doc: CloverInkDocument): {
   };
 }
 
-function adaptColorForDarkPreview(color: string, adapt: boolean): string {
+export function adaptColorForDarkPreview(color: string, adapt: boolean): string {
   if (!adapt) return color;
   const norm = color.trim().toLowerCase();
   if (
@@ -708,7 +709,7 @@ export function renderDocumentToCanvas(
     if (doc.backgroundColor && doc.backgroundColor !== 'transparent') {
       ctx.fillStyle = doc.backgroundColor;
       ctx.fillRect(0, 0, width, height);
-    } else if (options.transparentBackground && options.showPaperGrid) {
+    } else if (options.transparentBackground && (options.showTransparencyGrid ?? options.showPaperGrid)) {
       drawTransparencyCheckerboard(ctx, width, height, Boolean(options.darkModePreview));
     } else if (!options.transparentBackground) {
       ctx.fillStyle = '#ffffff';

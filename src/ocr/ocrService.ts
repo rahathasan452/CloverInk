@@ -1,6 +1,9 @@
 import { App, requestUrl } from 'obsidian';
 import { CloverInkSettings } from '../types';
+import { extractOpenAiMessageText } from './ocrComment';
 import { runOfflineTesseractOcr } from './offlineOcr';
+
+export { extractOpenAiMessageText };
 
 function buildPrompt(languageHint: string): string {
   const base =
@@ -144,10 +147,10 @@ export async function runOcrOnBase64Png(
   const data = res.json as {
     choices?: Array<{
       message?: {
-        content?: string;
+        content?: unknown;
       };
     }>;
   };
 
-  return (data?.choices?.[0]?.message?.content || '').trim();
+  return extractOpenAiMessageText(data?.choices?.[0]?.message?.content);
 }

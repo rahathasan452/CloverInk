@@ -1014,6 +1014,26 @@ body.theme-dark img.cloverink-adaptive-svg {
   cursor: grabbing;
 }
 
+.cloverink-zoom-title {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  z-index: 25;
+  max-width: min(62vw, 420px);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+  color: var(--text-normal);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
 .cloverink-zoom-bar {
   position: absolute;
   left: 50%;
@@ -1046,6 +1066,15 @@ body.theme-dark img.cloverink-adaptive-svg {
 
 .cloverink-hidden-input {
   display: none;
+}
+
+.cloverink-preset-setting-row {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cloverink-preset-size-input {
+  width: 58px;
 }
 
 @media (max-width: 720px) {

@@ -2,6 +2,7 @@ import type { StrokeOptions } from 'perfect-freehand';
 import {
   CloverElement,
   CloverInkDocument,
+  CropRect,
   Margins,
   PenType,
   PointTuple,
@@ -1093,4 +1094,127 @@ export function rotateDocument90(
   };
   delete nextDoc.crop;
   return nextDoc;
+}
+
+export function flipElement(
+  el: CloverElement,
+  axis: 'x' | 'y',
+  totalW: number,
+  totalH: number
+): CloverElement {
+  const fx = (x: number) => (axis === 'x' ? totalW - x : x);
+  const fy = (y: number) => (axis === 'y' ? totalH - y : y);
+
+  switch (el.type) {
+    case 'stroke':
+      return {
+        ...el,
+        points: el.points.map((pt) =>
+          pt.length >= 4
+            ? ([fx(pt[0]), fy(pt[1]), pt[2], pt[3]!] as PointTuple)
+            : ([fx(pt[0]), fy(pt[1]), pt[2]] as PointTuple)
+        ),
+      };
+    case 'shape':
+      if (el.shape === 'line' || el.shape === 'arrow') {
+        return {
+          ...el,
+          x1: fx(el.x1),
+          y1: fy(el.y1),
+          x2: fx(el.x2),
+          y2: fy(el.y2),
+        };
+      }
+      return {
+        ...el,
+        x1: fx(el.x1),
+        y1: fy(el.y1),
+        x2: fx(el.x2),
+        y2: fy(el.y2),
+        rotation: el.rotation ? -el.rotation : 0,
+      };
+    case 'badge':
+      return { ...el, x: fx(el.x), y: fy(el.y) };
+    case 'text': {
+      const geom = getTextBoxGeometry(el);
+      const newCx = fx(geom.cx);
+      const newCy = fy(geom.cy);
+      return {
+        ...el,
+        x: el.x + (newCx - geom.cx),
+        y: el.y + (newCy - geom.cy),
+        rotation: el.rotation ? -el.rotation : 0,
+      };
+    }
+    case 'redact':
+      return {
+        ...el,
+        x: axis === 'x' ? totalW - (el.x + el.width) : el.x,
+        y: axis === 'y' ? totalH - (el.y + el.height) : el.y,
+      };
+    case 'image':
+      return {
+        ...el,
+        x: axis === 'x' ? totalW - (el.x + el.width) : el.x,
+        y: axis === 'y' ? totalH - (el.y + el.height) : el.y,
+        rotation: el.rotation ? -el.rotation : 0,
+      };
+  }
+}
+
+export function flipDocument(doc: CloverInkDocument, axis: 'x' | 'y'): CloverInkDocument {
+  const totalW = doc.margins.left + doc.width + doc.margins.right;
+  const totalH = doc.margins.top + doc.height + doc.margins.bottom;
+  const flippedElements = doc.elements.map((el) => flipElement(el, axis, totalW, totalH));
+  const nextMargins: Margins =
+    axis === 'x'
+      ? { ...doc.margins, left: doc.margins.right, right: doc.margins.left }
+      : { ...doc.margins, top: doc.margins.bottom, bottom: doc.margins.top };
+  const nextCrop: CropRect | undefined = doc.crop
+    ? {
+        x: axis === 'x' ? Math.max(0, totalW - (doc.crop.x + doc.crop.width)) : doc.crop.x,
+        y: axis === 'y' ? Math.max(0, totalH - (doc.crop.y + doc.crop.height)) : doc.crop.y,
+        width: doc.crop.width,
+        height: doc.crop.height,
+      }
+    : undefined;
+
+  if (doc.kind === 'image-annotation') {
+    const rot = doc.imageRotation || 0;
+    const toggleLocalX = rot === 90 || rot === 270 ? axis === 'y' : axis === 'x';
+    const nextDoc: CloverInkDocument = {
+      ...doc,
+      flipX: toggleLocalX ? !doc.flipX : Boolean(doc.flipX),
+      flipY: toggleLocalX ? Boolean(doc.flipY) : !doc.flipY,
+      margins: nextMargins,
+      elements: flippedElements,
+    };
+    if (nextCrop) nextDoc.crop = nextCrop;
+    return nextDoc;
+  }
+
+  const nextDoc: CloverInkDocument = {
+    ...doc,
+    margins: nextMargins,
+    elements: flippedElements,
+  };
+  if (nextCrop) nextDoc.crop = nextCrop;
+  return nextDoc;
+}
+
+export function reorderElements(
+  elements: readonly CloverElement[],
+  selectedIds: Set<string>,
+  direction: 'front' | 'back'
+): CloverElement[] {
+  const selected: CloverElement[] = [];
+  const rest: CloverElement[] = [];
+  for (const el of elements) {
+    if (selectedIds.has(el.id)) {
+      selected.push(el);
+    } else {
+      rest.push(el);
+    }
+  }
+  return direction === 'front' ? [...rest, ...selected] : [...selected, ...rest];
 }

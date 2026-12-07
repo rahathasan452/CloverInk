@@ -6,32 +6,50 @@ function cloneSnapshot<T>(value: T): T {
 }
 
 export class HistoryManager<T> {
-  private past: T[] = [];
-  private future: T[] = [];
+  private past: Array<{ id: number; state: T }> = [];
+  private future: Array<{ id: number; state: T }> = [];
   private current: T;
+  private nextId = 1;
+  private currentId = 1;
+  private savedId = 1;
   private maxDepth: number;
 
   constructor(initialState: T, maxDepth = 100) {
     this.maxDepth = maxDepth;
     this.current = cloneSnapshot(initialState);
+    const id = this.nextId++;
+    this.currentId = id;
+    this.savedId = id;
   }
 
   getCurrent(): T {
     return cloneSnapshot(this.current);
   }
 
+  markSaved(): void {
+    this.savedId = this.currentId;
+  }
+
+  isAtSavedState(): boolean {
+    return this.currentId === this.savedId;
+  }
+
   reset(state: T): void {
     this.past = [];
     this.future = [];
     this.current = cloneSnapshot(state);
+    const id = this.nextId++;
+    this.currentId = id;
+    this.savedId = id;
   }
 
   push(nextState: T): void {
-    this.past.push(this.current);
+    this.past.push({ id: this.currentId, state: this.current });
     if (this.past.length > this.maxDepth) {
       this.past.shift();
     }
     this.current = cloneSnapshot(nextState);
+    this.currentId = this.nextId++;
     this.future = [];
   }
 
@@ -44,16 +62,20 @@ export class HistoryManager<T> {
   }
 
   undo(): T | null {
-    if (this.past.length === 0) return null;
-    this.future.push(this.current);
-    this.current = this.past.pop() as T;
+    const prev = this.past.pop();
+    if (!prev) return null;
+    this.future.push({ id: this.currentId, state: this.current });
+    this.current = prev.state;
+    this.currentId = prev.id;
     return cloneSnapshot(this.current);
   }
 
   redo(): T | null {
-    if (this.future.length === 0) return null;
-    this.past.push(this.current);
-    this.current = this.future.pop() as T;
+    const next = this.future.pop();
+    if (!next) return null;
+    this.past.push({ id: this.currentId, state: this.current });
+    this.current = next.state;
+    this.currentId = next.id;
     return cloneSnapshot(this.current);
   }
 }
