@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { computeRasterExportScale } from '../src/engine/renderer';
+import { computeRasterExportScale, computeUsedExportRect } from '../src/engine/renderer';
+import { createEmptyDocument } from '../src/types';
 
 describe('computeRasterExportScale', () => {
   it('keeps 1x export dimensions when no high-density images are embedded', () => {
@@ -39,5 +40,45 @@ describe('computeRasterExportScale', () => {
       ],
     });
     expect(capped).toBe(2);
+  });
+});
+
+describe('computeUsedExportRect', () => {
+  it('trims unused expanded margins when nothing is drawn in them', () => {
+    const doc = createEmptyDocument('image-annotation', 800, 600, false);
+    doc.margins = { top: 200, right: 300, bottom: 250, left: 150 };
+
+    const rect = computeUsedExportRect(doc, true);
+    expect(rect).toEqual({ x: 150, y: 200, width: 800, height: 600 });
+  });
+
+  it('includes pasted images or strokes extending into expanded margins while trimming empty sides', () => {
+    const doc = createEmptyDocument('image-annotation', 800, 600, false);
+    doc.margins = { top: 200, right: 400, bottom: 300, left: 200 };
+    doc.elements.push({
+      id: 'img-1',
+      type: 'image',
+      x: 1020,
+      y: 250,
+      width: 200,
+      height: 150,
+      dataUrl: 'data:image/png;base64,AAAA',
+    });
+
+    // Left (200), top (200), and bottom (300) empty margins are trimmed;
+    // right expands just enough to cover x=1020..1220 (+4px AA pad -> 1224)
+    const rect = computeUsedExportRect(doc, true);
+    expect(rect.x).toBe(200);
+    expect(rect.y).toBe(200);
+    expect(rect.width).toBe(1024);
+    expect(rect.height).toBe(600);
+  });
+
+  it('honors an explicit user crop rectangle', () => {
+    const doc = createEmptyDocument('image-annotation', 800, 600, false);
+    doc.margins = { top: 100, right: 100, bottom: 100, left: 100 };
+    doc.crop = { x: 120, y: 140, width: 400, height: 300 };
+
+    expect(computeUsedExportRect(doc, true)).toEqual({ x: 120, y: 140, width: 400, height: 300 });
   });
 });

@@ -29,6 +29,7 @@ export interface RenderOverlayOptions {
   showCropOverlay?: boolean;
   darkModePreview?: boolean;
   showPaperGrid?: boolean;
+  transparentBackground?: boolean;
   viewportScale?: number;
   onAssetReady?: () => void;
 }
@@ -646,11 +647,13 @@ export function renderDocumentToCanvas(
 
   // Base paper / margin background
   if (doc.kind === 'image-annotation') {
-    ctx.fillStyle =
-      doc.backgroundColor && doc.backgroundColor !== 'transparent'
-        ? doc.backgroundColor
-        : '#ffffff';
-    ctx.fillRect(0, 0, width, height);
+    if (doc.backgroundColor && doc.backgroundColor !== 'transparent') {
+      ctx.fillStyle = doc.backgroundColor;
+      ctx.fillRect(0, 0, width, height);
+    } else if (!options.transparentBackground) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+    }
   } else {
     if (doc.backgroundColor && doc.backgroundColor !== 'transparent') {
       ctx.fillStyle = doc.backgroundColor;
@@ -890,6 +893,64 @@ export async function ensureDocumentImagesLoaded(doc: CloverInkDocument): Promis
   }
 }
 
+/**
+ * Computes the tight export rectangle covering only used content (base image + elements,
+ * or explicit user crop) so expanded empty margins are never saved as wasted blank area.
+ */
+export function computeUsedExportRect(
+  doc: CloverInkDocument,
+  hasBaseImage: boolean
+): CropRect {
+  const fullSize = getDocumentCanvasSize(doc);
+
+  if (doc.crop && doc.crop.width > 4 && doc.crop.height > 4) {
+    const x = Math.max(0, Math.round(doc.crop.x));
+    const y = Math.max(0, Math.round(doc.crop.y));
+    const width = Math.max(1, Math.min(fullSize.width - x, Math.round(doc.crop.width)));
+    const height = Math.max(1, Math.min(fullSize.height - y, Math.round(doc.crop.height)));
+    return { x, y, width, height };
+  }
+
+  const elemBounds = doc.elements.length > 0 ? getSelectionBounds(doc.elements) : null;
+
+  if (doc.kind === 'image-annotation' || hasBaseImage) {
+    let minX = doc.margins.left;
+    let minY = doc.margins.top;
+    let maxX = doc.margins.left + doc.width;
+    let maxY = doc.margins.top + doc.height;
+
+    if (elemBounds) {
+      const pad = 4;
+      if (elemBounds.minX < minX) minX = Math.max(0, elemBounds.minX - pad);
+      if (elemBounds.minY < minY) minY = Math.max(0, elemBounds.minY - pad);
+      if (elemBounds.maxX > maxX) maxX = Math.min(fullSize.width, elemBounds.maxX + pad);
+      if (elemBounds.maxY > maxY) maxY = Math.min(fullSize.height, elemBounds.maxY + pad);
+    }
+
+    const x = Math.max(0, Math.floor(minX));
+    const y = Math.max(0, Math.floor(minY));
+    const width = Math.max(1, Math.min(fullSize.width - x, Math.ceil(maxX) - x));
+    const height = Math.max(1, Math.min(fullSize.height - y, Math.ceil(maxY) - y));
+    return { x, y, width, height };
+  }
+
+  if (elemBounds) {
+    const pad = 16;
+    const x = Math.max(0, Math.floor(elemBounds.minX - pad));
+    const y = Math.max(0, Math.floor(elemBounds.minY - pad));
+    const right = Math.min(fullSize.width, Math.ceil(elemBounds.maxX + pad));
+    const bottom = Math.min(fullSize.height, Math.ceil(elemBounds.maxY + pad));
+    return {
+      x,
+      y,
+      width: Math.max(1, right - x),
+      height: Math.max(1, bottom - y),
+    };
+  }
+
+  return { x: 0, y: 0, width: fullSize.width, height: fullSize.height };
+}
+
 export async function exportDocumentToRasterBuffer(
   doc: CloverInkDocument,
   baseImage: HTMLImageElement | null,
@@ -897,7 +958,7 @@ export async function exportDocumentToRasterBuffer(
 ): Promise<ArrayBuffer> {
   await ensureDocumentImagesLoaded(doc);
 
-  const fullSize = getDocumentCanvasSize(doc);
+  const exportRect = computeUsedExportRect(doc, Boolean(baseImage));
   const imageSizes: RasterExportScaleParams['imageSizes'] = [];
   for (const el of doc.elements) {
     if (el.type !== 'image') continue;
@@ -915,8 +976,8 @@ export async function exportDocumentToRasterBuffer(
   }
 
   const exportScale = computeRasterExportScale({
-    fullWidth: fullSize.width,
-    fullHeight: fullSize.height,
+    fullWidth: exportRect.width,
+    fullHeight: exportRect.height,
     docWidth: doc.width,
     docHeight: doc.height,
     imageSizes,
@@ -928,47 +989,26 @@ export async function exportDocumentToRasterBuffer(
       : null,
   });
 
-  const fullCanvas = createEl('canvas');
-  fullCanvas.width = Math.max(1, Math.round(fullSize.width * exportScale));
-  fullCanvas.height = Math.max(1, Math.round(fullSize.height * exportScale));
+  const outCanvas = createEl('canvas');
+  outCanvas.width = Math.max(1, Math.round(exportRect.width * exportScale));
+  outCanvas.height = Math.max(1, Math.round(exportRect.height * exportScale));
 
-  const fullCtx = fullCanvas.getContext('2d');
-  if (!fullCtx) {
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) {
     throw new Error('Could not acquire 2D canvas context for export.');
   }
 
-  fullCtx.imageSmoothingEnabled = true;
-  fullCtx.imageSmoothingQuality = 'high';
-  fullCtx.save();
-  fullCtx.scale(exportScale, exportScale);
-  renderDocumentToCanvas(fullCtx, doc, baseImage, {
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+  outCtx.save();
+  outCtx.scale(exportScale, exportScale);
+  outCtx.translate(-exportRect.x, -exportRect.y);
+  renderDocumentToCanvas(outCtx, doc, baseImage, {
     darkModePreview: false,
     showPaperGrid: false,
+    transparentBackground: mimeType !== 'image/jpeg',
   });
-  fullCtx.restore();
-
-  let outCanvas = fullCanvas;
-  if (doc.crop && doc.crop.width > 4 && doc.crop.height > 4) {
-    const cx = Math.max(0, Math.round(doc.crop.x));
-    const cy = Math.max(0, Math.round(doc.crop.y));
-    const cw = Math.min(fullSize.width - cx, Math.round(doc.crop.width));
-    const ch = Math.min(fullSize.height - cy, Math.round(doc.crop.height));
-    if (cw > 2 && ch > 2) {
-      const sx = Math.round(cx * exportScale);
-      const sy = Math.round(cy * exportScale);
-      const sw = Math.max(2, Math.min(fullCanvas.width - sx, Math.round(cw * exportScale)));
-      const sh = Math.max(2, Math.min(fullCanvas.height - sy, Math.round(ch * exportScale)));
-      outCanvas = createEl('canvas');
-      outCanvas.width = sw;
-      outCanvas.height = sh;
-      const cropCtx = outCanvas.getContext('2d');
-      if (cropCtx) {
-        cropCtx.imageSmoothingEnabled = true;
-        cropCtx.imageSmoothingQuality = 'high';
-        cropCtx.drawImage(fullCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
-      }
-    }
-  }
+  outCtx.restore();
 
   const blob = await new Promise<Blob | null>((resolve) =>
     outCanvas.toBlob(resolve, mimeType, mimeType === 'image/png' ? undefined : 0.94)

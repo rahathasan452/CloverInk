@@ -426,6 +426,7 @@ export class CrispZoomModal extends Modal {
     renderDocumentToCanvas(ctx, this.cloverDoc, this.baseImage, {
       darkModePreview: isDarkTheme && this.cloverDoc.adaptToTheme && !hasImages,
       showPaperGrid: this.cloverDoc.kind === 'note',
+      transparentBackground: this.cloverDoc.kind === 'image-annotation',
       viewportScale: this.scale,
       onAssetReady: () => this.requestRender(),
     });
