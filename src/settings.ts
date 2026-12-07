@@ -78,12 +78,17 @@ export class CloverInkSettingTab extends PluginSettingTab {
       )
       .addDropdown((dd) =>
         dd
-          .addOption('ink', 'Ink')
+          .addOption('ink', 'Fountain ink')
           .addOption('ballpoint', 'Ballpoint')
-          .addOption('fountain', 'Fountain')
           .addOption('pencil', 'Pencil')
           .addOption('highlighter', 'Highlighter')
-          .setValue(preset.penType)
+          .setValue(
+            preset.penType === 'ballpoint' ||
+              preset.penType === 'pencil' ||
+              preset.penType === 'highlighter'
+              ? preset.penType
+              : 'ink'
+          )
           .onChange((val) => {
             const penType = val as PenType;
             updatePreset({

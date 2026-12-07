@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { replaceEmbedLinkInMarkdown } from '../src/storage/embedLink';
+import { computeSafeInsertPosition, replaceEmbedLinkInMarkdown } from '../src/storage/embedLink';
 
 describe('replaceEmbedLinkInMarkdown', () => {
   it('replaces a plain wikilink in the middle of a note on the exact line', () => {
@@ -97,5 +97,32 @@ describe('replaceEmbedLinkInMarkdown', () => {
     expect(res.matched).toBe(false);
     expect(res.lineIndex).toBe(-1);
     expect(res.content).toBe(md);
+  });
+
+  it('resolves ../ relative markdown links against sourceNotePath', () => {
+    const md = 'Intro\n![chart](../assets/chart.png)\nEnd';
+    const res = replaceEmbedLinkInMarkdown(
+      md,
+      'chart.png',
+      'assets/chart.png',
+      '![[assets/chart-annotated.png]]',
+      'notes/daily/today.md'
+    );
+
+    expect(res.matched).toBe(true);
+    expect(res.lineIndex).toBe(1);
+    expect(res.updatedLine).toBe('![chart](assets/chart-annotated.png)');
+  });
+
+  it('protects YAML frontmatter and appends in preview mode in computeSafeInsertPosition', () => {
+    const note = ['---', 'title: Physics', 'tags: [study]', '---', '', '# Body'].join('\n');
+    expect(computeSafeInsertPosition(note, 0, false)).toEqual({ line: 4, appendToEnd: false });
+    expect(computeSafeInsertPosition(note, 2, false)).toEqual({ line: 4, appendToEnd: false });
+    expect(computeSafeInsertPosition(note, 5, false)).toEqual({ line: 5, appendToEnd: false });
+    expect(computeSafeInsertPosition(note, 0, true)).toEqual({ line: 6, appendToEnd: true });
+    expect(computeSafeInsertPosition('# Plain note\nLine 2', 0, false)).toEqual({
+      line: 0,
+      appendToEnd: false,
+    });
   });
 });

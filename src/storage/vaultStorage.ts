@@ -7,7 +7,7 @@ import {
   SaveMode,
   createEmptyDocument,
 } from '../types';
-import { replaceEmbedLinkInMarkdown } from './embedLink';
+import { computeSafeInsertPosition, replaceEmbedLinkInMarkdown } from './embedLink';
 import {
   EmbeddedOriginalImage,
   embedCloverDataInPng,
@@ -148,7 +148,6 @@ export class VaultStorageService {
 
   async loadFromFile(file: TFile): Promise<LoadedCloverTarget> {
     const ext = file.extension.toLowerCase();
-    const settings = this.getSettings();
 
     if (ext === 'svg') {
       const svgText = await this.app.vault.read(file);
@@ -255,7 +254,7 @@ export class VaultStorageService {
       'image-annotation',
       img.naturalWidth || 1200,
       img.naturalHeight || 900,
-      settings.defaultAdaptToTheme
+      false
     );
     doc.sourceImagePath = file.path;
 
@@ -433,7 +432,8 @@ export class VaultStorageService {
         content,
         replaceTargetFile.name,
         replaceTargetFile.path,
-        newEmbed
+        newEmbed,
+        noteFile.path
       );
       if (!replaced.matched) {
         return false;
@@ -453,7 +453,23 @@ export class VaultStorageService {
     const editor = targetView.editor;
     if (editor) {
       const cursor = editor.getCursor();
-      editor.replaceRange(`\n${newEmbed}\n`, cursor);
+      const pos = computeSafeInsertPosition(
+        editor.getValue(),
+        cursor.line,
+        targetView.getMode() === 'preview'
+      );
+      if (pos.appendToEnd) {
+        const lastIdx = Math.max(0, editor.lineCount() - 1);
+        const lastText = editor.getLine(lastIdx) || '';
+        editor.replaceRange(
+          lastText.trim().length > 0 ? `\n\n${newEmbed}\n` : `${newEmbed}\n`,
+          { line: lastIdx, ch: lastText.length }
+        );
+      } else if (pos.line !== cursor.line) {
+        editor.replaceRange(`\n${newEmbed}\n`, { line: pos.line, ch: 0 });
+      } else {
+        editor.replaceRange(`\n${newEmbed}\n`, cursor);
+      }
       return true;
     }
 
@@ -584,11 +600,27 @@ export class VaultStorageService {
       if (vf.extension.toLowerCase() !== 'canvas') continue;
       try {
         const txt = await this.app.vault.cachedRead(vf);
-        const parsed = JSON.parse(txt) as { nodes?: Array<{ file?: string }> };
+        const parsed = JSON.parse(txt) as {
+          nodes?: Array<{ file?: string; text?: string }>;
+        };
         if (Array.isArray(parsed?.nodes)) {
+          const addCanvasRef = (rawTarget: string) => {
+            const clean = rawTarget.split('|')[0].split('#')[0].trim();
+            if (!clean) return;
+            const resolved = this.app.metadataCache.getFirstLinkpathDest(clean, vf.path);
+            referencedPaths.add(resolved ? resolved.path : normalizePath(clean));
+          };
           for (const node of parsed.nodes) {
             if (typeof node.file === 'string' && node.file) {
               referencedPaths.add(normalizePath(node.file));
+            }
+            if (typeof node.text === 'string' && node.text) {
+              for (const m of node.text.matchAll(/!?\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)) {
+                addCanvasRef(m[1]);
+              }
+              for (const m of node.text.matchAll(/!\[[^\]]*\]\((<?)([^)>]+)(>?)\)/g)) {
+                addCanvasRef(m[2]);
+              }
             }
           }
         }
@@ -598,13 +630,25 @@ export class VaultStorageService {
     }
 
     const unusedMap = new Map<string, TFile>();
+    const protectedLegacyBackups = new Set<string>();
+    const protectedLegacySources = new Set<string>();
     for (const vf of allFiles) {
       if (vf.extension.toLowerCase() !== 'png') continue;
       try {
         const buf = await this.app.vault.readBinary(vf);
         const doc = extractCloverDataFromPng(buf);
         const orig = extractCloverOriginalFromPng(buf);
-        if (!doc || !orig || !doc.sourceImagePath) continue;
+        if (!doc) continue;
+        if (!orig) {
+          if (doc.backupOriginalPath) {
+            protectedLegacyBackups.add(normalizePath(doc.backupOriginalPath));
+          }
+          if (doc.sourceImagePath) {
+            protectedLegacySources.add(normalizePath(doc.sourceImagePath));
+          }
+          continue;
+        }
+        if (!doc.sourceImagePath) continue;
         const srcFile = this.app.vault.getFileByPath(doc.sourceImagePath);
         if (!srcFile || srcFile.path === vf.path) continue;
         if (!referencedPaths.has(srcFile.path)) {
@@ -613,6 +657,9 @@ export class VaultStorageService {
       } catch {
         // Skip unreadable PNGs
       }
+    }
+    for (const protectedPath of protectedLegacySources) {
+      unusedMap.delete(protectedPath);
     }
 
     const unusedOriginals = Array.from(unusedMap.values());
@@ -628,6 +675,7 @@ export class VaultStorageService {
       const listed = await this.app.vault.adapter.list(legacyDir);
       for (const p of listed.files) {
         const norm = normalizePath(p);
+        if (protectedLegacyBackups.has(norm)) continue;
         legacyBackupPaths.push(norm);
         const st = await this.app.vault.adapter.stat(norm);
         if (st) legacyBackupBytes += st.size;

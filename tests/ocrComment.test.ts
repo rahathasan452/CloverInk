@@ -111,4 +111,27 @@ describe('ocrComment', () => {
     expect(extractOpenAiMessageText(null)).toBe('');
     expect(extractOpenAiMessageText(123)).toBe('');
   });
+
+  it('matches relative ../ links and URL-encoded spaces for OCR comment and plain text insert', () => {
+    const md = '# Notes\n\n![sketch](../attachments/My%20Photo.png)\n\nFooter';
+    const withComment = upsertOcrMarkdownComment(
+      md,
+      'My Photo.png',
+      'attachments/My Photo.png',
+      'Decoded handwriting'
+    );
+    expect(withComment).toContain(
+      '![sketch](../attachments/My%20Photo.png)\n%% cloverink-ocr-start:My Photo.png\nDecoded handwriting\ncloverink-ocr-end %%'
+    );
+
+    const withVisible = insertPlainTextUnderEmbed(
+      withComment,
+      'My Photo.png',
+      'attachments/My Photo.png',
+      'Visible transcript'
+    );
+    expect(withVisible.indexOf('Visible transcript')).toBeGreaterThan(
+      withVisible.indexOf('cloverink-ocr-end %%')
+    );
+  });
 });

@@ -47,6 +47,7 @@ export class CloverInkModal extends Modal {
   async onOpen(): Promise<void> {
     this.closed = false;
     this.discardOnClose = false;
+    this.plugin.registerModal(this);
     this.modalEl.addClass('cloverink-modal-container');
     this.contentEl.empty();
     this.scope.register([], 'Escape', () => {
@@ -115,19 +116,23 @@ export class CloverInkModal extends Modal {
     }
   }
 
+  refreshToolbar(): void {
+    this.editor?.refreshFromSettings();
+  }
+
   onClose(): void {
     this.closed = true;
+    this.plugin.unregisterModal(this);
     const editor = this.editor;
     this.editor = null;
-    if (editor) {
-      if (!this.discardOnClose && editor.isDirty()) {
-        void editor.saveNow().finally(() => {
-          editor.destroy();
-        });
-      } else {
+    if (editor && !this.discardOnClose && editor.isDirty()) {
+      void editor.saveNow().finally(() => {
         editor.destroy();
-      }
+        this.contentEl.empty();
+      });
+      return;
     }
+    editor?.destroy();
     this.contentEl.empty();
   }
 }

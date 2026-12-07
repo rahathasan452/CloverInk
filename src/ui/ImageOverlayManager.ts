@@ -1,4 +1,4 @@
-import { App, MarkdownPostProcessorContext, Platform, TFile, setIcon, setTooltip } from 'obsidian';
+import { App, MarkdownPostProcessorContext, Notice, Platform, TFile, setIcon, setTooltip } from 'obsidian';
 import type CloverInkPlugin from '../main';
 import { isAdaptiveCloverSvg } from '../storage/svgCodec';
 import { CloverCanvasEditor } from './CloverCanvasEditor';
@@ -32,6 +32,7 @@ export class ImageOverlayManager {
   private activeMobileReveal: HTMLElement | null = null;
   private mobileTapBound = new WeakSet<HTMLElement>();
   private pendingLoadImgs = new WeakSet<HTMLImageElement>();
+  private openingInline = new Set<HTMLElement>();
 
   constructor(app: App, plugin: CloverInkPlugin) {
     this.app = app;
@@ -320,9 +321,26 @@ export class ImageOverlayManager {
     file: TFile,
     sourcePath?: string
   ): Promise<void> {
-    if (this.activeInline.has(embedEl)) return;
+    if (this.activeInline.has(embedEl) || this.openingInline.has(embedEl)) return;
+    this.openingInline.add(embedEl);
 
-    const loaded = await this.plugin.storage.loadFromFile(file);
+    let loaded;
+    try {
+      loaded = await this.plugin.storage.loadFromFile(file);
+    } catch (err) {
+      new Notice(
+        `Failed to open inline editor: ${err instanceof Error ? err.message : String(err)}`
+      );
+      return;
+    } finally {
+      this.openingInline.delete(embedEl);
+    }
+
+    if (!embedEl.isConnected || this.activeInline.has(embedEl)) {
+      loaded.dispose();
+      return;
+    }
+
     const imgEl = embedEl.querySelector('img');
     const actionsEl = embedEl.querySelector<HTMLElement>('.cloverink-img-actions');
 
@@ -364,8 +382,16 @@ export class ImageOverlayManager {
         this.invalidateCache(savedFile.path);
       },
       onExpandToFullEditor: () => {
-        this.closeInlineEditor(embedEl);
-        void this.plugin.openCloverEditor(currentFile, sourcePath);
+        void (async () => {
+          if (editor.isDirty()) {
+            await editor.saveNow();
+            if (editor.isDirty()) {
+              return;
+            }
+          }
+          this.closeInlineEditor(embedEl);
+          void this.plugin.openCloverEditor(currentFile, sourcePath);
+        })();
       },
       onCloseRequest: () => {
         if (editor.isDirty()) {

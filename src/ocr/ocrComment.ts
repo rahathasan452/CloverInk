@@ -66,8 +66,15 @@ export function upsertOcrMarkdownComment(
   // Locate matching embed line (`![[fileName]]`, `![[fileName|...]]`, `![[filePath]]`, or `![alt](...fileName...)`)
   const lines = markdown.split(/\r?\n/);
   const escapedPath = escapeRegExp(filePath);
-  const wikiRe = new RegExp(`!\\[\\[(?:${escapedPath}|${escapedName})(?:[|#][^\\]]*)?\\]\\]`);
-  const mdRe = new RegExp(`!\\[[^\\]]*\\]\\([^)]*${escapedName}(?:[)#?][^)]*)?\\)`);
+  const namePattern = Array.from(
+    new Set([
+      escapedName,
+      escapeRegExp(encodeURI(fileName)),
+      escapeRegExp(fileName.replace(/ /g, '%20')),
+    ])
+  ).join('|');
+  const wikiRe = new RegExp(`!\\[\\[(?:${escapedPath}|(?:[^\\]|#]*\\/)?(?:${namePattern}))(?:[|#][^\\]]*)?\\]\\]`);
+  const mdRe = new RegExp(`!\\[[^\\]]*\\]\\([^)]*(?:${namePattern})(?:[)#?][^)]*)?\\)`);
 
   for (let i = 0; i < lines.length; i++) {
     if (wikiRe.test(lines[i]) || mdRe.test(lines[i])) {
@@ -97,8 +104,15 @@ export function insertPlainTextUnderEmbed(
   const lines = markdown.split(/\r?\n/);
   const escapedName = escapeRegExp(fileName);
   const escapedPath = escapeRegExp(filePath);
-  const wikiRe = new RegExp(`!\\[\\[(?:${escapedPath}|${escapedName})(?:[|#][^\\]]*)?\\]\\]`);
-  const mdRe = new RegExp(`!\\[[^\\]]*\\]\\([^)]*${escapedName}(?:[)#?][^)]*)?\\)`);
+  const namePattern = Array.from(
+    new Set([
+      escapedName,
+      escapeRegExp(encodeURI(fileName)),
+      escapeRegExp(fileName.replace(/ /g, '%20')),
+    ])
+  ).join('|');
+  const wikiRe = new RegExp(`!\\[\\[(?:${escapedPath}|(?:[^\\]|#]*\\/)?(?:${namePattern}))(?:[|#][^\\]]*)?\\]\\]`);
+  const mdRe = new RegExp(`!\\[[^\\]]*\\]\\([^)]*(?:${namePattern})(?:[)#?][^)]*)?\\)`);
   const commentStartRe = new RegExp(`^%%\\s*cloverink-ocr-start:${escapedName}\\s*$`);
 
   for (let i = 0; i < lines.length; i++) {

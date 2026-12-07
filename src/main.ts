@@ -33,6 +33,7 @@ export default class CloverInkPlugin extends Plugin {
   settings: CloverInkSettings = { ...DEFAULT_SETTINGS };
   storage!: VaultStorageService;
   private overlayManager!: ImageOverlayManager;
+  private activeModals = new Set<CloverInkModal>();
   private lastMobileImagePasteAt = 0;
 
   async onload(): Promise<void> {
@@ -537,12 +538,23 @@ export default class CloverInkPlugin extends Plugin {
     }).open();
   }
 
+  registerModal(modal: CloverInkModal): void {
+    this.activeModals.add(modal);
+  }
+
+  unregisterModal(modal: CloverInkModal): void {
+    this.activeModals.delete(modal);
+  }
+
   notifyOpenEditorsToolbarChanged(): void {
     const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_CLOVERINK);
     for (const leaf of leaves) {
       if (leaf.view instanceof CloverInkView) {
         leaf.view.refreshToolbar();
       }
+    }
+    for (const modal of this.activeModals) {
+      modal.refreshToolbar();
     }
     this.overlayManager?.refreshActiveEditors();
   }
@@ -556,6 +568,16 @@ export default class CloverInkPlugin extends Plugin {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, saved);
     if (!Array.isArray(this.settings.penPresets) || this.settings.penPresets.length === 0) {
       this.settings.penPresets = DEFAULT_PEN_PRESETS.map((p) => ({ ...p }));
+    } else {
+      const validPenTypes = new Set(['ink', 'ballpoint', 'pencil', 'highlighter']);
+      this.settings.penPresets = this.settings.penPresets.map((p) => {
+        const penType = validPenTypes.has(p.penType) ? p.penType : 'ink';
+        return {
+          ...p,
+          penType,
+          tool: penType === 'highlighter' ? 'highlighter' : 'pen',
+        };
+      });
     }
     if (
       typeof this.settings.pastedImageMaxDimension !== 'number' ||

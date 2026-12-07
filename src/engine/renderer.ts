@@ -700,7 +700,7 @@ export function renderDocumentToCanvas(
   options: RenderOverlayOptions = {}
 ): void {
   const { width, height } = getDocumentCanvasSize(doc);
-  const darkPreview = Boolean(options.darkModePreview && doc.adaptToTheme);
+  const darkPreview = Boolean(options.darkModePreview && doc.adaptToTheme && doc.kind === 'note');
 
   ctx.save();
 
@@ -732,8 +732,13 @@ export function renderDocumentToCanvas(
       doc.kind === 'image-annotation' &&
       Boolean(options.transparentBackground) &&
       !options.showPaperGrid;
+    const showingDarkChecker =
+      Boolean(options.darkModePreview) &&
+      Boolean(options.transparentBackground) &&
+      (!doc.backgroundColor || doc.backgroundColor === 'transparent') &&
+      Boolean(options.showTransparencyGrid ?? options.showPaperGrid);
     const templateDark =
-      doc.kind === 'image-annotation' ? false : darkPreview;
+      doc.kind === 'image-annotation' ? showingDarkChecker : darkPreview;
     drawPaperTemplate(
       ctx,
       width,

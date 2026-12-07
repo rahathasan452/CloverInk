@@ -17,22 +17,51 @@ function safeDecodeUri(raw: string): string {
   }
 }
 
+function resolveRelativePath(raw: string, sourceNotePath?: string): string {
+  const normRaw = raw.replace(/\\/g, '/').trim();
+  if (!normRaw || normRaw.startsWith('/')) {
+    return normalizeLinkPath(normRaw);
+  }
+  const hasRelPrefix = normRaw.startsWith('./') || normRaw.startsWith('../');
+  const baseFolder =
+    sourceNotePath && sourceNotePath.includes('/')
+      ? sourceNotePath.slice(0, sourceNotePath.lastIndexOf('/'))
+      : '';
+  const combined = hasRelPrefix && baseFolder ? `${baseFolder}/${normRaw}` : normRaw;
+  const parts = combined.split('/');
+  const stack: string[] = [];
+  for (const p of parts) {
+    if (!p || p === '.') continue;
+    if (p === '..') {
+      if (stack.length > 0) stack.pop();
+    } else {
+      stack.push(p);
+    }
+  }
+  return stack.join('/');
+}
+
 function matchesTargetFile(
   candidateRaw: string,
   oldFileName: string,
-  oldFilePath: string
+  oldFilePath: string,
+  sourceNotePath?: string
 ): boolean {
-  const normCandidate = normalizeLinkPath(candidateRaw);
   const normPath = normalizeLinkPath(oldFilePath);
   const normName = normalizeLinkPath(oldFileName);
+  const candidates = [candidateRaw, safeDecodeUri(candidateRaw)];
 
-  if (!normCandidate) return false;
-  if (normCandidate === normPath || normCandidate === normName) return true;
-  if (normPath.endsWith(`/${normCandidate}`)) return true;
+  for (const cand of candidates) {
+    const normCand = normalizeLinkPath(cand);
+    const resolvedCand = resolveRelativePath(cand, sourceNotePath);
+    const strippedRel = normalizeLinkPath(cand.replace(/^(\.\.?\/)+/, ''));
 
-  const decoded = normalizeLinkPath(safeDecodeUri(normCandidate));
-  if (decoded === normPath || decoded === normName) return true;
-  if (normPath.endsWith(`/${decoded}`)) return true;
+    for (const variant of [normCand, resolvedCand, strippedRel]) {
+      if (!variant) continue;
+      if (variant === normPath || variant === normName) return true;
+      if (normPath.endsWith(`/${variant}`)) return true;
+    }
+  }
 
   return false;
 }
@@ -62,7 +91,8 @@ export function replaceEmbedLinkInMarkdown(
   content: string,
   oldFileName: string,
   oldFilePath: string,
-  generatedNewEmbed: string
+  generatedNewEmbed: string,
+  sourceNotePath?: string
 ): EmbedReplaceResult {
   const { target: newTarget } = extractGeneratedTarget(generatedNewEmbed);
   const decodedNewTarget = safeDecodeUri(newTarget);
@@ -77,7 +107,7 @@ export function replaceEmbedLinkInMarkdown(
     let replaced = false;
     let nextLine = line.replace(wikiRe, (full, rawTarget: string, suffix: string) => {
       if (replaced) return full;
-      if (matchesTargetFile(rawTarget, oldFileName, oldFilePath)) {
+      if (matchesTargetFile(rawTarget, oldFileName, oldFilePath, sourceNotePath)) {
         replaced = true;
         return `![[${decodedNewTarget}${suffix || ''}]]`;
       }
@@ -92,7 +122,7 @@ export function replaceEmbedLinkInMarkdown(
           const hashIdx = rawUrl.indexOf('#');
           const urlPath = hashIdx >= 0 ? rawUrl.slice(0, hashIdx) : rawUrl;
           const urlHash = hashIdx >= 0 ? rawUrl.slice(hashIdx) : '';
-          if (matchesTargetFile(urlPath, oldFileName, oldFilePath)) {
+          if (matchesTargetFile(urlPath, oldFileName, oldFilePath, sourceNotePath)) {
             replaced = true;
             const formattedTarget =
               openAngle && closeAngle
@@ -125,5 +155,33 @@ export function replaceEmbedLinkInMarkdown(
     matched: false,
     lineIndex: -1,
     updatedLine: '',
+  };
+}
+
+export function computeSafeInsertPosition(
+  content: string,
+  cursorLine: number,
+  isPreviewMode: boolean
+): { line: number; appendToEnd: boolean } {
+  const lines = content.split(/\r?\n/);
+  if (isPreviewMode) {
+    return { line: lines.length, appendToEnd: true };
+  }
+  let frontmatterEnd = -1;
+  if (lines.length > 1 && lines[0].trim() === '---') {
+    for (let i = 1; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      if (trimmed === '---' || trimmed === '...') {
+        frontmatterEnd = i;
+        break;
+      }
+    }
+  }
+  if (frontmatterEnd >= 0 && cursorLine <= frontmatterEnd) {
+    return { line: frontmatterEnd + 1, appendToEnd: false };
+  }
+  return {
+    line: Math.max(0, Math.min(lines.length, cursorLine)),
+    appendToEnd: false,
   };
 }
