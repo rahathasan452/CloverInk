@@ -6,6 +6,7 @@ import {
   getTextBoxGeometry,
   hitTestElement,
   recolorElement,
+  rotateDocument90,
   rotateElement,
   scaleElement,
   selectElementsInLasso,
@@ -22,6 +23,7 @@ import {
   StrokeElement,
   TextElement,
   normalizeToolbarItems,
+  RedactElement,
 } from '../src/types';
 
 describe('geometry & history', () => {
@@ -302,5 +304,68 @@ describe('geometry & history', () => {
     expect(rotated.rotation).toBeCloseTo(Math.PI / 2, 5);
     expect(hitTestElement(rotated, 200, 240, 2)).toBe(true);
     expect(hitTestElement(rotated, 290, 150, 2)).toBe(false);
+  });
+
+  it('rotates image-annotation documents +90° and -90° with margins, strokes, redacts, and round-trip fidelity', () => {
+    const redact: RedactElement = {
+      id: 'rd-1',
+      type: 'redact',
+      mode: 'solid',
+      x: 50,
+      y: 20,
+      width: 60,
+      height: 20,
+      intensity: 12,
+    };
+    const stroke: StrokeElement = {
+      id: 'st-doc-rot',
+      type: 'stroke',
+      penType: 'ink',
+      color: '#111827',
+      size: 4,
+      opacity: 1,
+      simulatePressure: false,
+      points: [[50, 20, 0.5]],
+    };
+    const doc = {
+      version: 1 as const,
+      id: 'doc-rot',
+      kind: 'image-annotation' as const,
+      width: 400,
+      height: 200,
+      backgroundColor: 'transparent',
+      adaptToTheme: false,
+      margins: { top: 20, right: 30, bottom: 40, left: 50 },
+      elements: [redact, stroke],
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    // Total size: 480 x 260. Base image top-left sits at (left=50, top=20)
+    const cw = rotateDocument90(doc, 90);
+    expect(cw.imageRotation).toBe(90);
+    expect(cw.width).toBe(200);
+    expect(cw.height).toBe(400);
+    expect(cw.margins).toEqual({ top: 50, right: 20, bottom: 30, left: 40 });
+
+    // (50, 20) rotates +90° in 480x260 frame to (260 - 20, 50) = (240, 50) = new base image top-right (left+width, top)
+    const cwStroke = cw.elements[1] as StrokeElement;
+    expect(cwStroke.points[0][0]).toBeCloseTo(240, 4);
+    expect(cwStroke.points[0][1]).toBeCloseTo(50, 4);
+
+    // Redact swaps dimensions on quarter turn
+    const cwRedact = cw.elements[0] as RedactElement;
+    expect(cwRedact.width).toBe(20);
+    expect(cwRedact.height).toBe(60);
+
+    // Reverse -90° returns to exact original document geometry
+    const back = rotateDocument90(cw, -90);
+    expect(back.imageRotation).toBe(0);
+    expect(back.width).toBe(400);
+    expect(back.height).toBe(200);
+    expect(back.margins).toEqual(doc.margins);
+    const backStroke = back.elements[1] as StrokeElement;
+    expect(backStroke.points[0][0]).toBeCloseTo(50, 4);
+    expect(backStroke.points[0][1]).toBeCloseTo(20, 4);
   });
 });

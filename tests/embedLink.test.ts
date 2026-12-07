@@ -72,6 +72,19 @@ describe('replaceEmbedLinkInMarkdown', () => {
     expect(res.updatedLine).toBe('![fig](<attachments/Pasted image 1-annotated.png>)');
   });
 
+  it('encodes parentheses in non-angle-bracket markdown image filenames', () => {
+    const md = 'Figure:\n![fig](attachments/Diagram%20%281%29.png)';
+    const res = replaceEmbedLinkInMarkdown(
+      md,
+      'Diagram (1).png',
+      'attachments/Diagram (1).png',
+      '![[attachments/Diagram (1)-annotated.png]]'
+    );
+
+    expect(res.matched).toBe(true);
+    expect(res.updatedLine).toBe('![fig](attachments/Diagram%20%281%29-annotated.png)');
+  });
+
   it('returns matched=false without altering content when image is not in note', () => {
     const md = '# Heading\n![[other.png]]';
     const res = replaceEmbedLinkInMarkdown(

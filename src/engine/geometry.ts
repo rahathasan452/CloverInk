@@ -1,6 +1,8 @@
 import type { StrokeOptions } from 'perfect-freehand';
 import {
   CloverElement,
+  CloverInkDocument,
+  Margins,
   PenType,
   PointTuple,
   StrokeElement,
@@ -991,10 +993,15 @@ export function rotateElement(
       const oldCx = el.x + el.width / 2;
       const oldCy = el.y + el.height / 2;
       const [newCx, newCy] = rotatePoint(oldCx, oldCy, originX, originY, deltaRad);
+      const isQuarterTurn = Math.abs(Math.abs(deltaRad) - Math.PI / 2) < 1e-3;
+      const nextW = isQuarterTurn ? el.height : el.width;
+      const nextH = isQuarterTurn ? el.width : el.height;
       return {
         ...el,
-        x: el.x + (newCx - oldCx),
-        y: el.y + (newCy - oldCy),
+        x: newCx - nextW / 2,
+        y: newCy - nextH / 2,
+        width: nextW,
+        height: nextH,
       };
     }
     case 'image': {
@@ -1027,4 +1034,63 @@ export function cloneElement(el: CloverElement, offsetX = 16, offsetY = 16): Clo
     ...translated,
     id: generateId(),
   };
+}
+
+/**
+ * Rotates a document (note or image-annotation) by +90° or -90°, keeping base image,
+ * margins, and all elements aligned in the rotated coordinate frame.
+ */
+export function rotateDocument90(
+  doc: CloverInkDocument,
+  delta: 90 | -90
+): CloverInkDocument {
+  const oldW = doc.margins.left + doc.width + doc.margins.right;
+  const oldH = doc.margins.top + doc.height + doc.margins.bottom;
+  const newW = oldH;
+  const newH = oldW;
+  const rad = (delta * Math.PI) / 180;
+  const shiftX = (newW - oldW) / 2;
+  const shiftY = (newH - oldH) / 2;
+
+  const rotatedElements = doc.elements.map((el) =>
+    translateElement(rotateElement(el, oldW / 2, oldH / 2, rad), shiftX, shiftY)
+  );
+
+  if (doc.kind === 'image-annotation') {
+    const nextRot = (((doc.imageRotation || 0) + delta + 360) % 360) as 0 | 90 | 180 | 270;
+    const nextMargins: Margins =
+      delta === 90
+        ? {
+            top: doc.margins.left,
+            right: doc.margins.top,
+            bottom: doc.margins.right,
+            left: doc.margins.bottom,
+          }
+        : {
+            top: doc.margins.right,
+            right: doc.margins.bottom,
+            bottom: doc.margins.left,
+            left: doc.margins.top,
+          };
+    const nextDoc: CloverInkDocument = {
+      ...doc,
+      imageRotation: nextRot,
+      width: doc.height,
+      height: doc.width,
+      margins: nextMargins,
+      elements: rotatedElements,
+    };
+    delete nextDoc.crop;
+    return nextDoc;
+  }
+
+  const nextDoc: CloverInkDocument = {
+    ...doc,
+    width: doc.height,
+    height: doc.width,
+    margins: { top: 0, right: 0, bottom: 0, left: 0 },
+    elements: rotatedElements,
+  };
+  delete nextDoc.crop;
+  return nextDoc;
 }

@@ -12,6 +12,8 @@ interface ActiveInlineSession {
   imgEl: HTMLImageElement | null;
   actionsEl: HTMLElement | null;
   file: TFile;
+  originalFile: TFile;
+  sourcePath: string;
 }
 
 export class ImageOverlayManager {
@@ -281,12 +283,16 @@ export class ImageOverlayManager {
       imgEl,
       actionsEl,
       file: currentFile,
+      originalFile: file,
+      sourcePath: sourcePath || '',
     });
   }
 
   closeInlineEditor(embedEl: HTMLElement): void {
     const session = this.activeInline.get(embedEl);
     if (!session) return;
+
+    const fileChanged = session.file.path !== session.originalFile.path;
 
     session.editor.destroy();
     session.hostEl.remove();
@@ -302,6 +308,12 @@ export class ImageOverlayManager {
     }
     embedEl.removeClass('cloverink-inline-active');
     this.activeInline.delete(embedEl);
+
+    if (fileChanged && embedEl.isConnected) {
+      embedEl.setAttribute('src', session.file.path);
+      session.actionsEl?.remove();
+      void this.enhanceEmbedElement(embedEl, session.sourcePath);
+    }
   }
 
   async activateInlineEditorForFile(filePath: string): Promise<boolean> {
@@ -391,9 +403,12 @@ export class ImageOverlayManager {
   destroy(): void {
     for (const [embedEl, session] of Array.from(this.activeInline.entries())) {
       if (session.editor.isDirty()) {
-        void session.editor.saveNow();
+        void session.editor.saveNow().finally(() => {
+          this.closeInlineEditor(embedEl);
+        });
+      } else {
+        this.closeInlineEditor(embedEl);
       }
-      this.closeInlineEditor(embedEl);
     }
     this.observer?.disconnect();
     this.observer = null;

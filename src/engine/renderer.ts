@@ -463,20 +463,33 @@ function drawPaperTemplate(
   height: number,
   template: PaperTemplate,
   darkPreview: boolean,
-  viewportScale = 1
+  viewportScale = 1,
+  neutralSlate = false
 ): void {
   if (template === 'blank') return;
 
   ctx.save();
   const safeScale = Math.max(0.2, Math.min(5, viewportScale));
-  const subtleColor = darkPreview ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.13)';
-  const dotColor = darkPreview ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.24)';
-  const accentColor = darkPreview ? 'rgba(248,113,113,0.35)' : 'rgba(239,68,68,0.28)';
+  const subtleColor = neutralSlate
+    ? 'rgba(100,116,139,0.26)'
+    : darkPreview
+      ? 'rgba(255,255,255,0.12)'
+      : 'rgba(15,23,42,0.13)';
+  const dotColor = neutralSlate
+    ? 'rgba(100,116,139,0.42)'
+    : darkPreview
+      ? 'rgba(255,255,255,0.22)'
+      : 'rgba(15,23,42,0.24)';
+  const accentColor = neutralSlate
+    ? 'rgba(239,68,68,0.34)'
+    : darkPreview
+      ? 'rgba(248,113,113,0.35)'
+      : 'rgba(239,68,68,0.28)';
 
   if (template === 'dot-grid') {
     const step = 32;
     const qScale = Math.max(0.25, Math.min(4, Math.round(safeScale * 4) / 4));
-    const key = `${darkPreview ? 'd' : 'l'}:${qScale}`;
+    const key = `${neutralSlate ? 'n' : darkPreview ? 'd' : 'l'}:${qScale}`;
     let pattern = dotPatternCache.get(key) || null;
 
     if (!pattern) {
@@ -664,15 +677,23 @@ export function renderDocumentToCanvas(
     }
   }
 
-  // Paper template guide (when shown in editor or baked into exported note)
-  if (doc.kind === 'note' && (options.showPaperGrid || doc.exportTemplate)) {
+  // Paper template guide (when shown in editor or baked into exported note/image)
+  const activeTemplate = doc.paperTemplate || (doc.kind === 'note' ? 'dot-grid' : 'blank');
+  if (activeTemplate !== 'blank' && (options.showPaperGrid || doc.exportTemplate)) {
+    const isNeutralExport =
+      doc.kind === 'image-annotation' &&
+      Boolean(options.transparentBackground) &&
+      !options.showPaperGrid;
+    const templateDark =
+      doc.kind === 'image-annotation' ? Boolean(options.darkModePreview) : darkPreview;
     drawPaperTemplate(
       ctx,
       width,
       height,
-      doc.paperTemplate || 'dot-grid',
-      darkPreview,
-      options.viewportScale || 1
+      activeTemplate,
+      templateDark,
+      options.viewportScale || 1,
+      isNeutralExport
     );
   }
 

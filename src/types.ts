@@ -79,7 +79,7 @@ export const TOOLBAR_ITEM_LABELS: Record<ToolbarItemId, string> = {
   redact: 'Redact / cover box',
   crop: 'Crop canvas / image',
   margins: 'Margins & rotate',
-  template: 'Paper template (Notes only)',
+  template: 'Paper template',
   theme: 'Theme ink adaptation (Notes only)',
   pan: 'Pan canvas',
   palm: 'Stylus-only palm rejection',

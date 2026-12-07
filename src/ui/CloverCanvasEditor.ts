@@ -11,6 +11,7 @@ import {
   hitTestElement,
   recolorElement,
   resolveCanvasFontFamily,
+  rotateDocument90,
   rotateElement,
   rotatePoint,
   scaleElement,
@@ -133,6 +134,7 @@ export class CloverCanvasEditor {
 
   private history: HistoryManager<CloverInkDocument>;
   private dirty = false;
+  private isSaving = false;
   private destroyed = false;
 
   // Tool state
@@ -519,8 +521,11 @@ export class CloverCanvasEditor {
     this.history.push(this.doc);
     this.setDirty(true);
     this.updateUndoRedoButtons();
-    if (expandedFor) {
-      this.maybeAutoExpandInlineHost(getElementBounds(expandedFor).maxY);
+    const finalExpanded = expandedFor
+      ? finalDoc.elements.find((e) => e.id === expandedFor.id) || expandedFor
+      : undefined;
+    if (finalExpanded) {
+      this.maybeAutoExpandInlineHost(getElementBounds(finalExpanded).maxY);
     } else if (this.inlineMode && this.doc.kind === 'note' && this.settings.autoExpandCanvas) {
       const contentMaxY = this.getContentMaxY(this.doc);
       if (contentMaxY > 0) {
@@ -835,7 +840,7 @@ export class CloverCanvasEditor {
 
   private isToolbarItemApplicable(id: ToolbarItemId): boolean {
     if (id === 'presets') return this.settings.penPresets.length > 0;
-    if (id === 'template' || id === 'theme') {
+    if (id === 'theme') {
       return this.doc.kind !== 'image-annotation';
     }
     return true;
@@ -1849,7 +1854,8 @@ export class CloverCanvasEditor {
       { id: 'grid', label: 'Grid' },
       { id: 'cornell', label: 'Cornell' },
     ];
-    const current = this.doc.paperTemplate || 'dot-grid';
+    const current =
+      this.doc.paperTemplate || (this.doc.kind === 'image-annotation' ? 'blank' : 'dot-grid');
     for (const t of templates) {
       const b = row.createEl('button', {
         text: t.label,
@@ -1861,13 +1867,17 @@ export class CloverCanvasEditor {
       });
     }
 
+    const exportText =
+      this.doc.kind === 'image-annotation'
+        ? 'Include template in saved image'
+        : 'Include template in saved SVG';
     const exportLabel = el.createEl('label', { cls: 'cloverink-pop-check' });
     const cb = exportLabel.createEl('input', {
       type: 'checkbox',
-      attr: { 'aria-label': 'Include template in saved SVG' },
+      attr: { 'aria-label': exportText },
     });
     cb.checked = Boolean(this.doc.exportTemplate);
-    exportLabel.createSpan({ text: 'Include template in saved SVG' });
+    exportLabel.createSpan({ text: exportText });
     cb.addEventListener('change', () => {
       this.commitDocumentChange({ ...this.doc, exportTemplate: cb.checked });
     });
@@ -1942,41 +1952,7 @@ export class CloverCanvasEditor {
   }
 
   private rotateCanvas90(delta: 90 | -90): void {
-    if (this.doc.kind === 'image-annotation') {
-      const nextRot = (((this.doc.imageRotation || 0) + delta + 360) % 360) as 0 | 90 | 180 | 270;
-      const nextDoc: CloverInkDocument = {
-        ...this.doc,
-        imageRotation: nextRot,
-        width: this.doc.height,
-        height: this.doc.width,
-      };
-      delete nextDoc.crop;
-      this.commitDocumentChange(nextDoc);
-      this.fitToView();
-      return;
-    }
-
-    // For handwritten notes: swap page dimensions and rotate elements cleanly around page center
-    const oldW = this.doc.margins.left + this.doc.width + this.doc.margins.right;
-    const oldH = this.doc.margins.top + this.doc.height + this.doc.margins.bottom;
-    const newW = oldH;
-    const newH = oldW;
-    const rad = (delta * Math.PI) / 180;
-    const shiftX = (newW - oldW) / 2;
-    const shiftY = (newH - oldH) / 2;
-
-    const rotatedElements = this.doc.elements.map((el) =>
-      translateElement(rotateElement(el, oldW / 2, oldH / 2, rad), shiftX, shiftY)
-    );
-    const nextDoc: CloverInkDocument = {
-      ...this.doc,
-      width: this.doc.height,
-      height: this.doc.width,
-      margins: { top: 0, right: 0, bottom: 0, left: 0 },
-      elements: rotatedElements,
-    };
-    delete nextDoc.crop;
-    this.commitDocumentChange(nextDoc);
+    this.commitDocumentChange(rotateDocument90(this.doc, delta));
     this.fitToView();
   }
 
@@ -2644,7 +2620,7 @@ export class CloverCanvasEditor {
     const centerDoc =
       wrapRect.width > 0 && wrapRect.height > 0
         ? this.screenToDoc(wrapRect.left + wrapRect.width / 2, wrapRect.top + wrapRect.height / 2)
-        : { x: this.doc.width / 2, y: this.doc.height / 2 };
+        : { x: docSize.width / 2, y: docSize.height / 2 };
 
     const imageEl: ImageElement = {
       id: generateId(),
@@ -4474,6 +4450,7 @@ export class CloverCanvasEditor {
       showCropOverlay: this.activeTool === 'crop',
       darkModePreview: isDarkTheme,
       showPaperGrid: true,
+      transparentBackground: this.doc.kind === 'image-annotation',
       viewportScale: this.scale,
       onAssetReady: () => this.requestRender(),
     });
@@ -4721,6 +4698,9 @@ export class CloverCanvasEditor {
   }
 
   private async performNoteSave(closeAfter: boolean, skipAutoOcr = false): Promise<void> {
+    if (this.isSaving) return;
+    this.isSaving = true;
+    if (this.saveBtn) this.saveBtn.disabled = true;
     try {
       const isNew = !this.targetFile;
       const saved = await this.storage.saveHandwrittenNote(
@@ -4747,6 +4727,9 @@ export class CloverCanvasEditor {
       }
     } catch (err) {
       new Notice(`Failed to save note: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      this.isSaving = false;
+      if (this.saveBtn) this.saveBtn.disabled = false;
     }
   }
 
@@ -4755,10 +4738,13 @@ export class CloverCanvasEditor {
     closeAfter: boolean,
     skipAutoOcr = false
   ): Promise<void> {
+    if (this.isSaving) return;
     if (!this.targetFile) {
       new Notice('No target image file to save.');
       return;
     }
+    this.isSaving = true;
+    if (this.saveBtn) this.saveBtn.disabled = true;
     try {
       const scrollHost = this.inlineMode
         ? this.rootEl.closest('.cm-scroller, .markdown-preview-view')
@@ -4776,6 +4762,10 @@ export class CloverCanvasEditor {
       this.targetFile = res.file;
       this.setDirty(false);
 
+      if (!skipAutoOcr) {
+        await this.runAutoOcrAfterSave(res.file);
+      }
+
       this.onSaved?.(res.file, this.doc, 'annotated-copy');
       if (closeAfter) {
         this.onCloseRequest?.();
@@ -4791,9 +4781,6 @@ export class CloverCanvasEditor {
       if (this.doc.ocrText && this.settings.ocrWriteMarkdownComment) {
         await this.storage.syncOcrCommentInNote(res.file, this.doc.ocrText, this.sourceNotePath);
       }
-      if (!skipAutoOcr) {
-        await this.runAutoOcrAfterSave(res.file);
-      }
 
       if (scrollHost && savedScrollTop !== null) {
         window.requestAnimationFrame(() => {
@@ -4804,6 +4791,9 @@ export class CloverCanvasEditor {
       new Notice(`Saved annotated copy: ${res.file.name}`);
     } catch (err) {
       new Notice(`Failed to save image: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      this.isSaving = false;
+      if (this.saveBtn) this.saveBtn.disabled = false;
     }
   }
 

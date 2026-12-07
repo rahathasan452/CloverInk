@@ -97,7 +97,10 @@ export function replaceEmbedLinkInMarkdown(
             const formattedTarget =
               openAngle && closeAngle
                 ? `${openAngle}${decodedNewTarget}${urlHash}${closeAngle}`
-                : `${decodedNewTarget.replace(/ /g, '%20')}${urlHash}`;
+                : `${decodedNewTarget
+                    .replace(/ /g, '%20')
+                    .replace(/\(/g, '%28')
+                    .replace(/\)/g, '%29')}${urlHash}`;
             return `![${alt}](${formattedTarget})`;
           }
           return full;

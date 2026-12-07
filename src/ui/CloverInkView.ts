@@ -1,4 +1,4 @@
-import { ItemView, TFile, ViewStateResult, WorkspaceLeaf } from 'obsidian';
+import { ItemView, Notice, TFile, ViewStateResult, WorkspaceLeaf } from 'obsidian';
 import type CloverInkPlugin from '../main';
 import { createEmptyDocument } from '../types';
 import { CloverCanvasEditor } from './CloverCanvasEditor';
@@ -105,7 +105,15 @@ export class CloverInkView extends ItemView {
     }
 
     if (file) {
-      const loaded = await this.plugin.storage.loadFromFile(file);
+      let loaded;
+      try {
+        loaded = await this.plugin.storage.loadFromFile(file);
+      } catch (err) {
+        new Notice(
+          `Failed to load file: ${err instanceof Error ? err.message : String(err)}`
+        );
+        return;
+      }
       if (seq !== this.mountSeq) {
         loaded.dispose();
         return;
