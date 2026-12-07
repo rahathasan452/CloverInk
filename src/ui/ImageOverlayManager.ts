@@ -234,7 +234,10 @@ export class ImageOverlayManager {
     if (actionsEl) actionsEl.addClass('cloverink-hidden-img');
     embedEl.addClass('cloverink-inline-active');
 
-    const hostEl = embedEl.createDiv({ cls: 'cloverink-inline-host' });
+    const hostEl = embedEl.createDiv({
+      cls: 'cloverink-inline-host',
+      attr: { contenteditable: 'false' },
+    });
     // Prevent CodeMirror / Obsidian embed handlers from stealing pointer/touch events
     hostEl.addEventListener('mousedown', (e) => e.stopPropagation());
     hostEl.addEventListener('pointerdown', (e) => e.stopPropagation());

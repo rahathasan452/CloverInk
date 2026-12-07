@@ -7,10 +7,10 @@ import {
   SaveMode,
   createEmptyDocument,
 } from '../types';
+import { replaceEmbedLinkInMarkdown } from './embedLink';
 import {
   embedCloverDataInPng,
   extractCloverDataFromPng,
-  stripCloverDataFromPng,
 } from './pngMetadata';
 import { parseCloverDataFromSvg, serializeDocumentToSvg } from './svgCodec';
 
@@ -305,7 +305,7 @@ export class VaultStorageService {
   async saveAnnotatedImage(
     doc: CloverInkDocument,
     baseImage: HTMLImageElement | null,
-    mode: SaveMode,
+    _mode: SaveMode,
     targetFile: TFile,
     sourceNotePath?: string
   ): Promise<SaveImageResult> {
@@ -316,93 +316,33 @@ export class VaultStorageService {
       updatedAt: Date.now(),
     };
 
-    if (mode === 'annotated-copy') {
-      const suffix = settings.annotatedCopySuffix || '-annotated';
-      const isAlreadyCopy =
-        updatedDoc.sourceImagePath &&
-        updatedDoc.sourceImagePath !== targetFile.path;
+    const suffix = settings.annotatedCopySuffix || '-annotated';
+    const isAlreadyCopy =
+      updatedDoc.sourceImagePath &&
+      updatedDoc.sourceImagePath !== targetFile.path;
 
-      if (isAlreadyCopy && targetFile.extension.toLowerCase() === 'png') {
-        const rawPng = await exportDocumentToRasterBuffer(updatedDoc, baseImage, 'image/png');
-        const withMeta = embedCloverDataInPng(rawPng, updatedDoc);
-        await this.app.vault.modifyBinary(targetFile, withMeta);
-        return { file: targetFile, replacedOriginal: false, updatedDoc };
-      }
-
-      if (!updatedDoc.sourceImagePath) {
-        updatedDoc.sourceImagePath = targetFile.path;
-      }
-
-      const baseName = targetFile.basename.endsWith(suffix)
-        ? targetFile.basename
-        : `${targetFile.basename}${suffix}`;
-      const newPath = await this.resolveNewFilePath(
-        `${baseName}.png`,
-        sourceNotePath || targetFile.path
-      );
+    if (isAlreadyCopy && targetFile.extension.toLowerCase() === 'png') {
       const rawPng = await exportDocumentToRasterBuffer(updatedDoc, baseImage, 'image/png');
       const withMeta = embedCloverDataInPng(rawPng, updatedDoc);
-      const created = await this.app.vault.createBinary(newPath, withMeta);
-      return { file: created, replacedOriginal: false, updatedDoc };
+      await this.app.vault.modifyBinary(targetFile, withMeta);
+      return { file: targetFile, replacedOriginal: false, updatedDoc };
     }
 
-    if (mode === 'smart-overwrite') {
-      const backupDir = normalizePath(settings.backupFolder || '.cloverink/originals');
-      await this.ensureFolderExists(backupDir);
-
-      if (!updatedDoc.backupOriginalPath) {
-        const backupPath = normalizePath(
-          `${backupDir}/${updatedDoc.id}.${targetFile.extension.toLowerCase()}`
-        );
-        const origBytes = await this.app.vault.readBinary(targetFile);
-        await this.app.vault.adapter.writeBinary(backupPath, origBytes);
-        updatedDoc.backupOriginalPath = backupPath;
-      }
-
-      let destFile = targetFile;
-      if (targetFile.extension.toLowerCase() !== 'png') {
-        const parent = targetFile.parent?.path ? `${targetFile.parent.path}/` : '';
-        let pngPath = normalizePath(`${parent}${targetFile.basename}.png`);
-        let idx = 1;
-        while (await this.app.vault.adapter.exists(pngPath)) {
-          pngPath = normalizePath(`${parent}${targetFile.basename}-${idx}.png`);
-          idx++;
-        }
-        await this.app.fileManager.renameFile(targetFile, pngPath);
-        const renamed = this.app.vault.getFileByPath(pngPath);
-        if (renamed) {
-          destFile = renamed;
-        }
-      }
-
-      updatedDoc.sourceImagePath = destFile.path;
-      const rawPng = await exportDocumentToRasterBuffer(updatedDoc, baseImage, 'image/png');
-      const withMeta = embedCloverDataInPng(rawPng, updatedDoc);
-      await this.app.vault.modifyBinary(destFile, withMeta);
-      return { file: destFile, replacedOriginal: true, updatedDoc };
+    if (!updatedDoc.sourceImagePath) {
+      updatedDoc.sourceImagePath = targetFile.path;
     }
 
-    // permanent-overwrite
-    if (updatedDoc.backupOriginalPath) {
-      const exists = await this.app.vault.adapter.exists(updatedDoc.backupOriginalPath);
-      if (exists) {
-        await this.app.vault.adapter.remove(updatedDoc.backupOriginalPath);
-      }
-      delete updatedDoc.backupOriginalPath;
-    }
-
-    const ext = targetFile.extension.toLowerCase();
-    const mime: 'image/png' | 'image/jpeg' | 'image/webp' =
-      ext === 'jpg' || ext === 'jpeg'
-        ? 'image/jpeg'
-        : ext === 'webp'
-          ? 'image/webp'
-          : 'image/png';
-
-    const rawBuffer = await exportDocumentToRasterBuffer(updatedDoc, baseImage, mime);
-    const cleanBuffer = mime === 'image/png' ? stripCloverDataFromPng(rawBuffer) : rawBuffer;
-    await this.app.vault.modifyBinary(targetFile, cleanBuffer);
-    return { file: targetFile, replacedOriginal: true, updatedDoc };
+    const baseName = targetFile.basename.endsWith(suffix)
+      ? targetFile.basename
+      : `${targetFile.basename}${suffix}`;
+    const newPath = await this.resolveNewFilePath(
+      `${baseName}.png`,
+      sourceNotePath || targetFile.path
+    );
+    const rawPng = await exportDocumentToRasterBuffer(updatedDoc, baseImage, 'image/png');
+    const withMeta = embedCloverDataInPng(rawPng, updatedDoc);
+    const created = await this.app.vault.createBinary(newPath, withMeta);
+    return { file: created, replacedOriginal: false, updatedDoc };
   }
 
   async insertEmbedInActiveNote(
@@ -422,33 +362,41 @@ export class VaultStorageService {
       }
     }
 
+    if (replaceTargetFile) {
+      if (replaceTargetFile.path === file.path) {
+        return true;
+      }
+      const noteFile =
+        targetView?.file || (await this.findTargetNoteFile(preferredNotePath, replaceTargetFile));
+      if (!noteFile) return false;
+
+      const newEmbed = `!${this.app.fileManager.generateMarkdownLink(file, noteFile.path)}`;
+      const matchingEditor =
+        targetView && targetView.file?.path === noteFile.path ? targetView.editor : null;
+      const content = matchingEditor
+        ? matchingEditor.getValue()
+        : await this.app.vault.read(noteFile);
+      const replaced = replaceEmbedLinkInMarkdown(
+        content,
+        replaceTargetFile.name,
+        replaceTargetFile.path,
+        newEmbed
+      );
+      if (!replaced.matched) {
+        return false;
+      }
+      if (matchingEditor && replaced.lineIndex >= 0) {
+        matchingEditor.setLine(replaced.lineIndex, replaced.updatedLine);
+      } else {
+        await this.app.vault.modify(noteFile, replaced.content);
+      }
+      return true;
+    }
+
     if (!targetView || !targetView.file) return false;
 
     const notePath = targetView.file.path;
     const newEmbed = `!${this.app.fileManager.generateMarkdownLink(file, notePath)}`;
-
-    if (replaceTargetFile && replaceTargetFile.path !== file.path) {
-      const oldWiki = `![[${replaceTargetFile.name}]]`;
-      const oldFullWiki = `![[${replaceTargetFile.path}]]`;
-      const content = await this.app.vault.read(targetView.file);
-      let updated = content;
-      if (updated.includes(oldFullWiki)) {
-        updated = updated.replace(oldFullWiki, newEmbed);
-      } else if (updated.includes(oldWiki)) {
-        updated = updated.replace(oldWiki, newEmbed);
-      } else {
-        const escapedName = replaceTargetFile.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const mdRegex = new RegExp(`!\\[[^\\]]*\\]\\([^)]*${escapedName}\\)`, 'g');
-        if (mdRegex.test(updated)) {
-          updated = updated.replace(mdRegex, newEmbed);
-        }
-      }
-      if (updated !== content) {
-        await this.app.vault.modify(targetView.file, updated);
-        return true;
-      }
-    }
-
     const editor = targetView.editor;
     if (editor) {
       const cursor = editor.getCursor();
@@ -457,107 +405,6 @@ export class VaultStorageService {
     }
 
     return false;
-  }
-
-  async restoreOriginalFromBackup(
-    file: TFile,
-    doc: CloverInkDocument
-  ): Promise<TFile | null> {
-    if (!doc.backupOriginalPath) return null;
-    const backupExists = await this.app.vault.adapter.exists(doc.backupOriginalPath);
-    if (!backupExists) return null;
-
-    const origBytes = await this.app.vault.adapter.readBinary(doc.backupOriginalPath);
-    const backupExt = doc.backupOriginalPath.split('.').pop()?.toLowerCase() || 'png';
-    let destFile = file;
-
-    if (file.extension.toLowerCase() !== backupExt) {
-      const parent = file.parent?.path ? `${file.parent.path}/` : '';
-      let targetPath = normalizePath(`${parent}${file.basename}.${backupExt}`);
-      let idx = 1;
-      while (await this.app.vault.adapter.exists(targetPath)) {
-        targetPath = normalizePath(`${parent}${file.basename}-${idx}.${backupExt}`);
-        idx++;
-      }
-      await this.app.fileManager.renameFile(file, targetPath);
-      const renamed = this.app.vault.getFileByPath(targetPath);
-      if (renamed) {
-        destFile = renamed;
-      }
-    }
-
-    await this.app.vault.modifyBinary(destFile, origBytes);
-    await this.app.vault.adapter.remove(doc.backupOriginalPath);
-    return destFile;
-  }
-
-  async inspectBackups(): Promise<{
-    totalFiles: number;
-    totalBytes: number;
-    orphanPaths: string[];
-  }> {
-    const settings = this.getSettings();
-    const backupDir = normalizePath(settings.backupFolder || '.cloverink/originals');
-    const dirExists = await this.app.vault.adapter.exists(backupDir);
-    if (!dirExists) {
-      return { totalFiles: 0, totalBytes: 0, orphanPaths: [] };
-    }
-
-    const listed = await this.app.vault.adapter.list(backupDir);
-    if (listed.files.length === 0) {
-      return { totalFiles: 0, totalBytes: 0, orphanPaths: [] };
-    }
-
-    const referenced = new Set<string>();
-    const allFiles = this.app.vault.getFiles();
-    for (const vf of allFiles) {
-      if (vf.extension.toLowerCase() !== 'png') continue;
-      try {
-        const buf = await this.app.vault.readBinary(vf);
-        const doc = extractCloverDataFromPng(buf);
-        if (doc?.backupOriginalPath) {
-          referenced.add(normalizePath(doc.backupOriginalPath));
-        }
-      } catch {
-        // Skip unreadable files
-      }
-    }
-
-    let totalBytes = 0;
-    const orphanPaths: string[] = [];
-    for (const p of listed.files) {
-      const norm = normalizePath(p);
-      const st = await this.app.vault.adapter.stat(norm);
-      if (st) totalBytes += st.size;
-      if (!referenced.has(norm)) {
-        orphanPaths.push(norm);
-      }
-    }
-
-    return {
-      totalFiles: listed.files.length,
-      totalBytes,
-      orphanPaths,
-    };
-  }
-
-  async purgeOrphanedBackups(): Promise<{ removedCount: number; freedBytes: number }> {
-    const info = await this.inspectBackups();
-    let removedCount = 0;
-    let freedBytes = 0;
-
-    for (const orphan of info.orphanPaths) {
-      try {
-        const st = await this.app.vault.adapter.stat(orphan);
-        await this.app.vault.adapter.remove(orphan);
-        removedCount++;
-        if (st) freedBytes += st.size;
-      } catch {
-        // Ignore individual removal failures
-      }
-    }
-
-    return { removedCount, freedBytes };
   }
 
   private async findTargetNoteFile(

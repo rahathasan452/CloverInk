@@ -519,11 +519,13 @@ export default class CloverInkPlugin extends Plugin {
             ocrText: text,
             ocrUpdatedAt: Date.now(),
           };
-          const mode =
-            this.settings.defaultSaveMode === 'permanent-overwrite'
-              ? 'annotated-copy'
-              : this.settings.defaultSaveMode;
-          await this.storage.saveAnnotatedImage(updated, loaded.baseImage, mode, file, activeMdPath);
+          await this.storage.saveAnnotatedImage(
+            updated,
+            loaded.baseImage,
+            'annotated-copy',
+            file,
+            activeMdPath
+          );
         }
         new Notice('Saved OCR transcript.');
       },

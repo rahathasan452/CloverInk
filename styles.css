@@ -686,61 +686,7 @@
   justify-content: flex-end;
 }
 
-/* Save Dialog Modal */
-.cloverink-save-options {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
-.cloverink-save-card {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--background-modifier-border);
-  background: var(--background-secondary);
-  cursor: pointer;
-}
-
-.cloverink-save-card.is-selected {
-  border-color: var(--interactive-accent);
-  box-shadow: 0 0 0 1px var(--interactive-accent);
-}
-
-.cloverink-save-card.is-warning.is-selected {
-  border-color: var(--text-error);
-  box-shadow: 0 0 0 1px var(--text-error);
-}
-
-.cloverink-save-card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 4px;
-}
-
-.cloverink-save-card-title {
-  font-weight: 600;
-}
-
-.cloverink-save-badge {
-  font-size: 11px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--background-modifier-hover);
-}
-
-.cloverink-save-badge.is-danger {
-  color: var(--text-error);
-  font-weight: 600;
-}
-
-.cloverink-save-card-desc {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
+/* Modal Footer Actions */
 .cloverink-save-footer {
   display: flex;
   justify-content: flex-end;

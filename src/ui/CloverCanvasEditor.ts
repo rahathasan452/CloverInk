@@ -76,7 +76,6 @@ import {
   normalizeToolbarItems,
 } from '../types';
 import { OcrResultModal } from './OcrResultModal';
-import { SaveDialogModal } from './SaveDialogModal';
 
 export interface CloverCanvasEditorOptions {
   app: App;
@@ -333,11 +332,7 @@ export class CloverCanvasEditor {
     if (this.doc.kind === 'note') {
       await this.performNoteSave(false);
     } else if (this.dirty) {
-      const mode =
-        this.settings.defaultSaveMode === 'permanent-overwrite'
-          ? 'annotated-copy'
-          : this.settings.defaultSaveMode;
-      await this.performImageSave(mode, mode === 'annotated-copy', false);
+      await this.performImageSave(true, false);
     }
   }
 
@@ -1300,12 +1295,6 @@ export class CloverCanvasEditor {
     this.saveBtn.addEventListener('click', () => {
       void this.handleDefaultSave(this.inlineMode);
     });
-
-    if (this.doc.kind === 'image-annotation' && !this.inlineMode) {
-      this.createToolBtn(saveGroup, 'chevron-down', 'Save options (copy, overwrite, bake, restore)', () => {
-        this.openSaveOptionsModal();
-      });
-    }
 
     if (this.inlineMode && this.onExpandToFullEditor) {
       this.createToolBtn(saveGroup, 'external-link', 'Open in full editor', () => {
@@ -2611,7 +2600,7 @@ export class CloverCanvasEditor {
     this.rootEl.addEventListener('beforeinput', this.onRootBeforeInput, { capture: true });
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
-    window.addEventListener('paste', this.onWindowPaste);
+    window.addEventListener('paste', this.onWindowPaste, true);
     window.addEventListener('resize', this.onWindowResize);
   }
 
@@ -2695,7 +2684,7 @@ export class CloverCanvasEditor {
     const targetNode = target as Node | null;
     const targetEl =
       targetNode && targetNode.instanceOf(HTMLElement) ? targetNode : targetNode?.parentElement;
-    if (targetEl?.isContentEditable) return false;
+    if (targetEl?.isContentEditable && !targetEl.closest('.cloverink-editor-root')) return false;
 
     const hasPotential = hasPotentialClipboardImage(dt);
     const snapshot = snapshotDataTransfer(dt);
@@ -2727,6 +2716,7 @@ export class CloverCanvasEditor {
     this.handleCanvasClipboardDataTransfer(e.clipboardData, e.target, () => {
       e.preventDefault();
       e.stopPropagation();
+      e.stopImmediatePropagation();
     });
   };
 
@@ -4703,14 +4693,10 @@ export class CloverCanvasEditor {
       if (this.doc.kind === 'note') {
         await this.storage.saveHandwrittenNote(this.doc, savedFile, this.sourceNotePath);
       } else {
-        const mode =
-          this.settings.defaultSaveMode === 'permanent-overwrite'
-            ? 'annotated-copy'
-            : this.settings.defaultSaveMode;
         await this.storage.saveAnnotatedImage(
           this.doc,
           this.baseImage,
-          mode,
+          'annotated-copy',
           savedFile,
           this.sourceNotePath
         );
@@ -4731,55 +4717,7 @@ export class CloverCanvasEditor {
       await this.performNoteSave(closeAfter, skipAutoOcr);
       return;
     }
-    const mode = this.settings.defaultSaveMode;
-    if (mode === 'permanent-overwrite' && !closeAfter) {
-      this.openSaveOptionsModal();
-      return;
-    }
-    const safeMode = closeAfter && mode === 'permanent-overwrite' ? 'annotated-copy' : mode;
-    await this.performImageSave(safeMode, safeMode === 'annotated-copy', closeAfter, skipAutoOcr);
-  }
-
-  private openSaveOptionsModal(): void {
-    new SaveDialogModal(
-      this.app,
-      this.settings.defaultSaveMode,
-      Boolean(this.sourceNotePath),
-      (choice) => {
-        void this.performImageSave(choice.mode, choice.updateNoteLink, false);
-      },
-      Boolean(this.doc.backupOriginalPath),
-      () => {
-        void this.performRestoreOriginal();
-      }
-    ).open();
-  }
-
-  private async performRestoreOriginal(): Promise<void> {
-    if (!this.targetFile || !this.doc.backupOriginalPath) return;
-    try {
-      const restoredFile = await this.storage.restoreOriginalFromBackup(this.targetFile, this.doc);
-      if (!restoredFile) {
-        new Notice('Original backup file could not be found.');
-        return;
-      }
-      this.disposeImage?.();
-      const loaded = await this.storage.loadFromFile(restoredFile);
-      this.targetFile = restoredFile;
-      this.doc = loaded.doc;
-      this.baseImage = loaded.baseImage;
-      this.disposeImage = loaded.dispose;
-      this.history.reset(this.doc);
-      this.selectedIds.clear();
-      this.updateSelectionBar();
-      this.updateUndoRedoButtons();
-      this.setDirty(false);
-      this.fitToView();
-      new Notice(`Restored original image: ${restoredFile.name}`);
-      this.onSaved?.(restoredFile, this.doc);
-    } catch (err) {
-      new Notice(`Failed to restore original: ${err instanceof Error ? err.message : String(err)}`);
-    }
+    await this.performImageSave(true, closeAfter, skipAutoOcr);
   }
 
   private async performNoteSave(closeAfter: boolean, skipAutoOcr = false): Promise<void> {
@@ -4813,7 +4751,6 @@ export class CloverCanvasEditor {
   }
 
   private async performImageSave(
-    mode: SaveMode,
     updateNoteLink: boolean,
     closeAfter: boolean,
     skipAutoOcr = false
@@ -4823,11 +4760,15 @@ export class CloverCanvasEditor {
       return;
     }
     try {
+      const scrollHost = this.inlineMode
+        ? this.rootEl.closest('.cm-scroller, .markdown-preview-view')
+        : null;
+      const savedScrollTop = scrollHost ? scrollHost.scrollTop : null;
       const originalFile = this.targetFile;
       const res = await this.storage.saveAnnotatedImage(
         this.doc,
         this.baseImage,
-        mode,
+        'annotated-copy',
         originalFile,
         this.sourceNotePath
       );
@@ -4835,31 +4776,32 @@ export class CloverCanvasEditor {
       this.targetFile = res.file;
       this.setDirty(false);
 
-      if (mode === 'annotated-copy' && updateNoteLink && res.file.path !== originalFile.path) {
+      this.onSaved?.(res.file, this.doc, 'annotated-copy');
+      if (closeAfter) {
+        this.onCloseRequest?.();
+      }
+
+      if (updateNoteLink && res.file.path !== originalFile.path) {
         await this.storage.insertEmbedInActiveNote(
           res.file,
           this.sourceNotePath,
           originalFile
         );
       }
-      if (this.doc.ocrText && this.settings.ocrWriteMarkdownComment && mode !== 'permanent-overwrite') {
+      if (this.doc.ocrText && this.settings.ocrWriteMarkdownComment) {
         await this.storage.syncOcrCommentInNote(res.file, this.doc.ocrText, this.sourceNotePath);
       }
-      if (!skipAutoOcr && mode !== 'permanent-overwrite') {
+      if (!skipAutoOcr) {
         await this.runAutoOcrAfterSave(res.file);
       }
 
-      const modeLabel =
-        mode === 'annotated-copy'
-          ? 'annotated copy'
-          : mode === 'smart-overwrite'
-            ? 'smart overwrite'
-            : 'permanent bake';
-      new Notice(`Saved (${modeLabel}): ${res.file.name}`);
-      this.onSaved?.(res.file, this.doc, mode);
-      if (closeAfter) {
-        this.onCloseRequest?.();
+      if (scrollHost && savedScrollTop !== null) {
+        window.requestAnimationFrame(() => {
+          scrollHost.scrollTop = savedScrollTop;
+        });
       }
+
+      new Notice(`Saved annotated copy: ${res.file.name}`);
     } catch (err) {
       new Notice(`Failed to save image: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -4882,7 +4824,7 @@ export class CloverCanvasEditor {
     this.rootEl.removeEventListener('beforeinput', this.onRootBeforeInput, { capture: true });
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
-    window.removeEventListener('paste', this.onWindowPaste);
+    window.removeEventListener('paste', this.onWindowPaste, true);
     window.removeEventListener('resize', this.onWindowResize);
     this.cleanupInlineTextEditor();
     this.disposeImage?.();

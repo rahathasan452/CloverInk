@@ -13,7 +13,6 @@ import {
   PaperTemplate,
   PointerStyle,
   SaveLocationMode,
-  SaveMode,
   TOOLBAR_ITEM_LABELS,
   normalizeToolbarItems,
 } from './types';
@@ -47,35 +46,6 @@ export class CloverInkSettingTab extends PluginSettingTab {
     items.splice(nextIdx, 0, moved);
     this.plugin.settings.toolbarItems = items;
     void this.plugin.saveSettings();
-  }
-
-  private renderBackupManagementRow(setting: Setting): void {
-    setting
-      .setName('Orphaned original backups')
-      .setDesc('Scanning backup folder...');
-
-    void this.plugin.storage.inspectBackups().then((info) => {
-      setting.setDesc(
-        `Stored backups: ${info.totalFiles} (${formatBytes(info.totalBytes)}). Orphaned unreferenced backups: ${info.orphanPaths.length}.`
-      );
-    });
-
-    setting.addButton((btn) =>
-      btn.setButtonText('Clean orphaned backups').onClick(() => {
-        void (async () => {
-          const res = await this.plugin.storage.purgeOrphanedBackups();
-          new Notice(
-            res.removedCount > 0
-              ? `Removed ${res.removedCount} orphaned backup(s) (${formatBytes(res.freedBytes)} freed).`
-              : 'No orphaned backups found.'
-          );
-          const updated = await this.plugin.storage.inspectBackups();
-          setting.setDesc(
-            `Stored backups: ${updated.totalFiles} (${formatBytes(updated.totalBytes)}). Orphaned unreferenced backups: ${updated.orphanPaths.length}.`
-          );
-        })();
-      })
-    );
   }
 
   private renderOfflineCacheRow(setting: Setting): void {
@@ -146,8 +116,6 @@ export class CloverInkSettingTab extends PluginSettingTab {
       settingsObj[key] = value.trim() || '-annotated';
     } else if (key === 'customSaveFolder' && typeof value === 'string') {
       settingsObj[key] = value.trim() || 'CloverInk';
-    } else if (key === 'backupFolder' && typeof value === 'string') {
-      settingsObj[key] = value.trim() || '.cloverink/originals';
     } else if (key === 'ocrOfflineLang' && typeof value === 'string') {
       settingsObj[key] = value.trim() || 'eng';
       needsRefresh = true;
@@ -442,21 +410,8 @@ export class CloverInkSettingTab extends PluginSettingTab {
       },
       {
         type: 'group',
-        heading: 'Storage and backups',
+        heading: 'Storage',
         items: [
-          {
-            name: 'Default image save mode',
-            desc: 'How annotated images are saved by default when pressing Save.',
-            control: {
-              type: 'dropdown',
-              key: 'defaultSaveMode',
-              options: {
-                'annotated-copy': 'Annotated copy (non-destructive, keeps original)',
-                'smart-overwrite': 'Smart overwrite (backs up original, keeps strokes editable)',
-                'permanent-overwrite': 'Permanent bake (destructive, no editable backup)',
-              },
-            },
-          },
           {
             name: 'Annotated copy suffix',
             desc: 'Appended to filenames when saving a non-destructive annotated copy.',
@@ -487,22 +442,6 @@ export class CloverInkSettingTab extends PluginSettingTab {
               type: 'text',
               key: 'customSaveFolder',
               placeholder: 'CloverInk',
-            },
-          },
-          {
-            name: 'Smart overwrite backup folder',
-            desc: 'Hidden folder storing untouched original images when using smart overwrite.',
-            control: {
-              type: 'text',
-              key: 'backupFolder',
-              placeholder: '.cloverink/originals',
-            },
-          },
-          {
-            name: 'Orphaned original backups',
-            desc: 'Inspect and remove unused original backups.',
-            render: (setting) => {
-              this.renderBackupManagementRow(setting);
             },
           },
         ],
@@ -909,22 +848,7 @@ export class CloverInkSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl).setName('Storage and backups').setHeading();
-
-    new Setting(containerEl)
-      .setName('Default image save mode')
-      .setDesc('How annotated images are saved by default when pressing Save.')
-      .addDropdown((dropdown) =>
-        dropdown
-          .addOption('annotated-copy', 'Annotated copy (non-destructive, keeps original)')
-          .addOption('smart-overwrite', 'Smart overwrite (backs up original, keeps strokes editable)')
-          .addOption('permanent-overwrite', 'Permanent bake (destructive, no editable backup)')
-          .setValue(this.plugin.settings.defaultSaveMode)
-          .onChange((value) => {
-            this.plugin.settings.defaultSaveMode = value as SaveMode;
-            void this.plugin.saveSettings();
-          })
-      );
+    new Setting(containerEl).setName('Storage').setHeading();
 
     new Setting(containerEl)
       .setName('Annotated copy suffix')
@@ -970,22 +894,6 @@ export class CloverInkSettingTab extends PluginSettingTab {
             })
         );
     }
-
-    new Setting(containerEl)
-      .setName('Smart overwrite backup folder')
-      .setDesc('Hidden folder storing untouched original images when using smart overwrite.')
-      .addText((text) =>
-        text
-          .setPlaceholder('.cloverink/originals')
-          .setValue(this.plugin.settings.backupFolder)
-          .onChange((value) => {
-            this.plugin.settings.backupFolder = value.trim() || '.cloverink/originals';
-            void this.plugin.saveSettings();
-          })
-      );
-
-    const backupSetting = new Setting(containerEl);
-    this.renderBackupManagementRow(backupSetting);
 
     new Setting(containerEl).setName('OCR (image and handwriting)').setHeading();
 

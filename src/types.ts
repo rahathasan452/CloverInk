@@ -153,7 +153,7 @@ export type ToolType =
   | 'crop'
   | 'pan';
 
-export type SaveMode = 'annotated-copy' | 'smart-overwrite' | 'permanent-overwrite';
+export type SaveMode = 'annotated-copy';
 
 export type OpenMode = 'tab' | 'modal';
 
@@ -301,11 +301,9 @@ export interface CloverInkDocument {
 
 export interface CloverInkSettings {
   defaultOpenMode: OpenMode;
-  defaultSaveMode: SaveMode;
   annotatedCopySuffix: string;
   saveLocationMode: SaveLocationMode;
   customSaveFolder: string;
-  backupFolder: string;
   defaultPenOnlyMode: boolean;
   defaultAdaptToTheme: boolean;
   defaultPaperTemplate: PaperTemplate;
@@ -336,11 +334,9 @@ export interface CloverInkSettings {
 
 export const DEFAULT_SETTINGS: CloverInkSettings = {
   defaultOpenMode: 'tab',
-  defaultSaveMode: 'annotated-copy',
   annotatedCopySuffix: '-annotated',
   saveLocationMode: 'obsidian-default',
   customSaveFolder: 'CloverInk',
-  backupFolder: '.cloverink/originals',
   defaultPenOnlyMode: false,
   defaultAdaptToTheme: true,
   defaultPaperTemplate: 'dot-grid',
